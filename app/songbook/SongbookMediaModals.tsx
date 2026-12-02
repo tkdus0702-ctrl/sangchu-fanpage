@@ -373,7 +373,7 @@ export default function SongbookMediaModals(props: any) {
                 여러 개를 선택할 수 있습니다.
               </p>
               <div className="flex flex-wrap gap-2">
-                {categoryList.map((categoryItem) => {
+                {categoryList.map((categoryItem: { id: number; name: string }) => {
                   const category = categoryItem.name;
                   const selected = editCategory.includes(category);
                   return (
