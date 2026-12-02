@@ -281,7 +281,7 @@ export default function SongStats({ isAdmin }: Props) {
 
         <section className="overflow-hidden rounded-2xl border border-[#dce8c6] bg-white shadow-sm">
           <div className="border-b border-[#e7eedc] px-5 py-4">
-            <h3 className="font-extrabold text-[#416b36]">최근 부른 기록</h3>
+            <h3 className="font-extrabold text-[#416b36]">최근 부른 노래</h3>
           </div>
           {loading ? (
             <p className="p-6 text-sm text-[#82936e]">불러오는 중...</p>
