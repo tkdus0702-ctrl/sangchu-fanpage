@@ -43,8 +43,8 @@ export default function SongStats({ isAdmin }: Props) {
         throw new Error(result.message || "기록을 불러오지 못했습니다.");
       }
       const rows = Array.isArray(result)
-        ? result
-        : result.records ?? result.data ?? [];
+  ? result
+  : result.history ?? result.records ?? result.data ?? [];
       setRecords(rows);
     } catch (error) {
       console.error(error);
@@ -198,7 +198,7 @@ export default function SongStats({ isAdmin }: Props) {
         <div>
           <h2 className="text-2xl font-extrabold text-[#416b36]">노래 통계</h2>
           <p className="mt-1 text-sm text-[#82936e]">
-            실제 완료 처리된 노래 기록을 기준으로 집계합니다.
+            실제 완료 처리된 노래 기록을 기준으로 집계합니다. (12월 1일 이후 기록)
           </p>
         </div>
         {isAdmin && (

@@ -286,7 +286,30 @@ for (const vod of vodRows) {
         .filter((row) => row.vod_id)
         .map((row) => row.vod_id)
     );
+// 이미 동기화된 VOD도 SOOP 실제 방송 제목으로 갱신
+let updatedTitleCount = 0;
 
+for (const vod of vodRows) {
+  if (!vod.title) continue;
+
+  const existing = existingSchedules.find(
+    (schedule) => schedule.vod_id === vod.vod_id
+  );
+
+  if (!existing || existing.title === vod.title) continue;
+
+  const { error } = await supabaseAdmin
+    .from("stream_schedule")
+    .update({
+      title: vod.title,
+    })
+    .eq("id", existing.id)
+    .eq("vod_id", vod.vod_id);
+
+  if (error) throw error;
+
+  updatedTitleCount++;
+}
     // DB에 아직 없는 VOD만 처리
     const newVods = vodRows
       .filter((vod) => !existingIds.has(vod.vod_id))
@@ -348,9 +371,7 @@ for (const vod of vodRows) {
           .from("stream_schedule")
           .update({
             status: "completed",
-            title: bestCandidate.is_manually_edited
-              ? bestCandidate.title
-              : vod.title,
+            title: vod.title || bestCandidate.title,
             scheduled_time: vod.estimated_time,
             duration_minutes: vod.duration_minutes,
             vod_id: vod.vod_id,
@@ -497,6 +518,7 @@ for (const vod of vodRows) {
       insertedCount,
 backfilledCount,
       offCount,
+      updatedTitleCount,
       skippedCount: vodRows.length - newVods.length,
     });
   } catch (error) {
