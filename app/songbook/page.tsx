@@ -4,40 +4,18 @@ import { useEffect, useRef, useState } from "react";
 import { supabase } from "@/lib/supabase";
 
 import QueuePanel from "@/app/components/QueuePanel";
-
-type SoopChatMessage = {
-  message?: string;
-  userId?: string;
-  userNickname?: string;
-};
-
-type SoopChatSdk = {
-  setAuth: (token: string) => void;
-  connect: () => Promise<unknown> | void;
-  disconnect: () => void;
-  getRoomInfo: () => Promise<{ chatNumber: number; bjId: string }>;
-  handleMessageReceived: (
-    callback: (action: string, message: SoopChatMessage) => void
-  ) => void;
-  handleChatClosed: (callback: () => void) => void;
-  handleError: (callback: (code: string, message: string) => void) => void;
-};
-
-const getSoopSdkGlobal = () =>
-  (window as Window & {
-    SOOP?: { ChatSDK: new (clientId: string) => SoopChatSdk };
-  }).SOOP;
+import SongStats from "./SongStats";
+import SongbookModals from "./SongbookModals";
+import SongbookMediaModals from "./SongbookMediaModals";
+import {
+  getSoopSdkGlobal,
+  parseCategories,
+  type SoopChatMessage,
+  type SoopChatSdk,
+  type SongCategory,
+} from "./songbook-utils";
 
 const SOOP_CLIENT_ID = process.env.NEXT_PUBLIC_SOOP_CLIENT_ID;
-
-type SongCategory = {
-  id: number;
-  name: string;
-  position: number;
-};
-
-const parseCategories = (value: unknown): string[] =>
-  String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 
 export default function Home() {
   const [songs, setSongs] = useState<any[]>([]);
@@ -103,6 +81,9 @@ const [requestedSongIds, setRequestedSongIds] =
 
   // 보기 방식
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+
+  // 노래책 / 노래 통계 탭
+  const [activeTab, setActiveTab] = useState<"songbook" | "stats">("songbook");
 
   // 정렬
   const [sortMode, setSortMode] = useState<
@@ -480,24 +461,6 @@ const handleSoopSongRequest = async (message: SoopChatMessage) => {
   }
 };
 
-// 연결 실패 시 재시도 간격: 3초 → 6초 → 12초 → 최대 30초
-function scheduleSoopReconnect() {
-  if (!soopShouldReconnectRef.current) return;
-  if (soopRetryTimerRef.current) return;
-
-  const delays = [3000, 6000, 12000, 30000];
-  const delay = delays[Math.min(soopRetryCountRef.current, delays.length - 1)];
-  soopRetryCountRef.current += 1;
-
-  setSoopStatus(`연결 끊김 · ${Math.round(delay / 1000)}초 후 재연결 시도`);
-
-  soopRetryTimerRef.current = setTimeout(() => {
-    soopRetryTimerRef.current = null;
-    if (soopShouldReconnectRef.current) {
-      void connectSoopChat(true, true);
-    }
-  }, delay);
-}
 
 // SOOP 채팅 연결 및 자동 재연결
 const connectSoopChat = async (
@@ -582,9 +545,6 @@ const connectSoopChat = async (
       setSoopConnected(false);
       setSoopStatus("채팅 연결 종료");
 
-      if (soopShouldReconnectRef.current) {
-        scheduleSoopReconnect();
-      }
     });
 
     sdk.handleError((code, message) => {
@@ -633,9 +593,6 @@ const connectSoopChat = async (
       }
     }
 
-    if (soopShouldReconnectRef.current) {
-      scheduleSoopReconnect();
-    }
   } finally {
     soopConnectingRef.current = false;
     setSoopBusy(false);
@@ -1457,27 +1414,6 @@ const handleSaveLyrics = async () => {
     setSavingLyrics(false);
   }
 };
-const getYoutubeEmbedUrl = (url: string) => {
-  try {
-    const parsed = new URL(url);
-    let videoId = "";
-
-    if (parsed.hostname.includes("youtu.be")) {
-      videoId = parsed.pathname.slice(1);
-    } else if (parsed.hostname.includes("youtube.com")) {
-      videoId =
-        parsed.searchParams.get("v") ||
-        parsed.pathname.match(/\/(?:embed|shorts)\/([^/?]+)/)?.[1] ||
-        "";
-    }
-
-   return videoId
-  ? `https://www.youtube-nocookie.com/embed/${videoId}`
-  : null;
-  } catch {
-    return null;
-  }
-};
 // 수정창 열기
 const openEdit = (song: any) => {
   setEditingSong(song);
@@ -1946,764 +1882,98 @@ const matchesCategory =
         </div>
       </header>
 
-
-
-  {/* 공지사항 모달 */}
-{noticeOpen && (
-  <div
-    className="fixed inset-0 z-[9998] flex items-center justify-center bg-black/55 px-4 py-6 backdrop-blur-[3px]"
-    onClick={() => {
-      setNoticeOpen(false);
-      setNoticeEditing(false);
-    }}
-  >
-    <div
-      className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-[#dce8c6] bg-[#fdfefb] shadow-2xl"
-      onClick={(event) => event.stopPropagation()}
-    >
-      {/* 모달 헤더 */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[#e4efd5] bg-[#f7f9f0] px-6 py-5 sm:px-8">
-        <div>
-          <p className="text-xs font-bold tracking-widest text-[#8caf59]">
-            SANGCHU SONGBOOK
-          </p>
-          <h2 className="mt-1 text-lg font-extrabold text-[#416b36] sm:text-xl">
-            📢 {notice.title || "노래책 필독사항"}
-          </h2>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => {
-            setNoticeOpen(false);
-            setNoticeEditing(false);
-          }}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#dce8c6] bg-white text-lg text-[#82936e] transition hover:bg-[#edf5df]"
-          aria-label="공지 닫기"
-        >
-          ✕
-        </button>
-      </div>
-
-      {/* 공지 내용 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-8 sm:py-8">
-        {noticeEditing ? (
-          <div className="space-y-4">
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[#416b36]">
-                공지 제목
-              </label>
-              <input
-                value={noticeTitleDraft}
-                onChange={(e) => setNoticeTitleDraft(e.target.value)}
-                maxLength={60}
-                placeholder="공지 제목"
-                className="w-full rounded-xl border border-[#dce8c6] bg-white px-4 py-3 text-sm text-[#416b36] outline-none focus:border-[#8caf59]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-2 block text-sm font-bold text-[#416b36]">
-                공지 내용
-              </label>
-              <textarea
-                value={noticeContentDraft}
-                onChange={(e) => setNoticeContentDraft(e.target.value)}
-                rows={12}
-                maxLength={5000}
-                placeholder="공지 내용을 입력해주세요."
-                className="w-full resize-y rounded-xl border border-[#dce8c6] bg-white px-4 py-3 text-sm leading-7 text-[#416b36] outline-none focus:border-[#8caf59]"
-              />
-            </div>
-          </div>
-        ) : (
-          <div className="min-h-[180px] whitespace-pre-wrap break-words text-sm leading-8 text-[#416b36] sm:text-base sm:leading-9">
-            {notice.content}
-          </div>
-        )}
-      </div>
-
-      {/* 모달 하단 버튼 */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#e4efd5] bg-white px-6 py-4 sm:px-8">
-        <span className="text-xs text-[#a0ad91]">
-          유상츄 노래책
-        </span>
-
-        <div className="flex gap-2">
-          {isAdmin && !noticeEditing && (
-            <button
-              type="button"
-              onClick={() => {
-                setNoticeTitleDraft(notice.title);
-                setNoticeContentDraft(notice.content);
-                setNoticeEditing(true);
-              }}
-              className="rounded-xl border border-[#dce8c6] px-4 py-2.5 text-sm font-semibold text-[#8caf59] transition hover:bg-[#f7f9f0]"
-            >
-              ✏️ 수정
-            </button>
-          )}
-
-          {noticeEditing && (
-            <>
-              <button
-                type="button"
-                onClick={() => setNoticeEditing(false)}
-                className="rounded-xl border border-[#dce8c6] px-4 py-2.5 text-sm font-semibold text-[#82936e]"
-              >
-                취소
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void saveNotice()}
-                disabled={noticeSaving}
-                className="rounded-xl bg-[#8caf59] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#739b45] disabled:opacity-50"
-              >
-                {noticeSaving ? "저장 중..." : "저장"}
-              </button>
-            </>
-          )}
-
-          {!noticeEditing && (
-            <button
-              type="button"
-              onClick={() => setNoticeOpen(false)}
-              className="rounded-xl bg-[#8caf59] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-[#739b45]"
-            >
-              확인
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
-  </div>
-)}
-{/* 가수 선택 모달 */}
-{artistModalOpen && (
-  <div
-    className="fixed inset-0 z-[9997] flex items-center justify-center bg-black/55 px-4 py-6 backdrop-blur-[3px]"
-    onClick={() => setArtistModalOpen(false)}
-  >
-    <div
-      className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-[#dce8c6] bg-[#fdfefb] shadow-2xl"
-      onClick={(event) => event.stopPropagation()}
-    >
-      {/* 헤더 */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[#e4efd5] bg-[#f7f9f0] px-6 py-5">
-        <div>
-          <p className="text-xs font-bold tracking-widest text-[#8caf59]">
-            SANGCHU SONGBOOK
-          </p>
-          <h2 className="mt-1 text-lg font-extrabold text-[#416b36]">
-            🎤 가수 선택
-          </h2>
-          <p className="mt-1 text-xs text-[#82936e]">
-            원하는 가수를 여러 명 선택할 수 있어요.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setArtistModalOpen(false)}
-          className="flex h-9 w-9 items-center justify-center rounded-full border border-[#dce8c6] bg-white text-lg text-[#82936e] hover:bg-[#edf5df]"
-          aria-label="닫기"
-        >
-          ✕
-        </button>
-      </div>
-
-      {/* 검색 및 선택 상태 */}
-      <div className="shrink-0 space-y-3 border-b border-[#e4efd5] px-6 py-4">
-        <input
-          type="text"
-          value={artistModalSearch}
-          onChange={(e) => setArtistModalSearch(e.target.value)}
-          placeholder="가수 이름 검색..."
-          className="w-full rounded-xl border border-[#dce8c6] bg-white px-4 py-3 text-sm text-[#416b36] outline-none focus:border-[#8caf59]"
-        />
-
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="text-xs font-medium text-[#82936e]">
-            총 {allArtists.length}명 · {artistFilter.size}명 선택됨
-          </span>
-
+      {/* 노래책 / 노래 통계 탭 */}
+      <div className="mx-auto max-w-7xl px-4 pt-5 sm:px-6">
+        <div className="flex rounded-2xl border border-[#dce8c6] bg-white p-1.5 shadow-sm">
           <button
             type="button"
-            onClick={() => setArtistFilter(new Set())}
-            className="rounded-lg border border-[#dce8c6] px-3 py-1.5 text-xs font-medium text-[#8caf59] hover:bg-[#f7f9f0]"
+            onClick={() => setActiveTab("songbook")}
+            className={`flex-1 rounded-xl py-3 text-sm font-bold transition ${
+              activeTab === "songbook"
+                ? "bg-[#8caf59] text-white shadow-sm"
+                : "text-[#82936e] hover:bg-[#f7f9f0]"
+            }`}
           >
-            전체 선택 해제
+            🎵 노래책
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("stats")}
+            className={`flex-1 rounded-xl py-3 text-sm font-bold transition ${
+              activeTab === "stats"
+                ? "bg-[#8caf59] text-white shadow-sm"
+                : "text-[#82936e] hover:bg-[#f7f9f0]"
+            }`}
+          >
+            📊 노래 통계
           </button>
         </div>
       </div>
 
-      {/* 가수 목록 */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        {allArtists.filter((artist) =>
-          artist.toLowerCase().includes(
-            artistModalSearch.trim().toLowerCase()
-          )
-        ).length === 0 ? (
-          <div className="py-12 text-center text-sm text-[#a0ad91]">
-            검색 결과가 없습니다.
-          </div>
-        ) : (
-          <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 lg:grid-cols-8">
-            {allArtists
-              .filter((artist) =>
-                artist.toLowerCase().includes(
-                  artistModalSearch.trim().toLowerCase()
-                )
-              )
-              .map((artist) => {
-                const selected = artistFilter.has(artist);
-
-                return (
-                  <button
-                    key={artist}
-                    type="button"
-                    onClick={() =>
-                      setArtistFilter((current) => {
-                        const next = new Set(current);
-
-                        if (next.has(artist)) {
-                          next.delete(artist);
-                        } else {
-                          next.add(artist);
-                        }
-
-                        return next;
-                      })
-                    }
-                    className={
-                      selected
-                        ? "rounded-lg border border-[#8caf59] bg-[#eaf2df] px-2 py-2 text-left text-xs font-semibold text-[#416b36] transition"
-                        : "rounded-lg border border-[#e4eadb] bg-white px-2 py-2 text-left text-xs text-[#416b36] transition hover:border-[#a9c98b] hover:bg-[#f7f9f0]"
-                    }
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate">
-                        {artist}
-                      </span>
-
-                      {selected && (
-                        <span className="shrink-0 text-[#8caf59]">
-                          ✓
-                        </span>
-                      )}
-                    </div>
-
-                    <p className="mt-0.5 text-[10px] text-[#82936e]">
-                      노래 {artistSongCounts.get(artist) ?? 0}곡
-                    </p>
-                  </button>
-                );
-              })}
-          </div>
-        )}
-      </div>
-
-      {/* 하단 */}
-      <div className="flex shrink-0 items-center justify-between gap-3 border-t border-[#e4efd5] bg-white px-6 py-4">
-        <span className="text-xs text-[#82936e]">
-          {artistFilter.size === 0
-            ? "전체 가수 표시"
-            : `${artistFilter.size}명의 가수 선택`}
-        </span>
-
-        <button
-          type="button"
-          onClick={() => setArtistModalOpen(false)}
-          className="rounded-xl bg-[#8caf59] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[#739b45]"
-        >
-          선택 완료
-        </button>
-      </div>
-    </div>
-  </div>
-)}
-
-{/* 통합 노래 감상실 */}
-{songMediaModal && (
-  <div
-    className="fixed inset-0 z-[10001] flex items-center justify-center overflow-y-auto bg-black/70 px-3 py-5 backdrop-blur-sm"
-    onClick={() => setSongMediaModal(null)}
-  >
-    <div
-      className="my-auto w-full max-w-5xl overflow-hidden rounded-3xl border border-[#dce8c6] bg-[#fdfefb] shadow-2xl"
-      onClick={(e) => e.stopPropagation()}
-    >
-      {/* 상단 제목 */}
-      <div className="flex items-center justify-between border-b border-[#e4efd5] bg-[#f7f9f0] px-5 py-4">
-        <div className="min-w-0">
-          <p className="text-xs font-bold tracking-widest text-[#8caf59]">
-            SANGCHU SONGBOOK · MUSIC ROOM
-          </p>
-          <h2 className="mt-1 truncate text-lg font-extrabold text-[#416b36]">
-            {songMediaModal.title}
-          </h2>
-          <p className="text-sm text-[#82936e]">
-            {songMediaModal.artist}
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setSongMediaModal(null)}
-          className="ml-3 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-lg text-[#82936e] shadow-sm transition hover:bg-[#e4efd5]"
-        >
-          ✕
-        </button>
-      </div>
-
-      {/* 영상 + 가사 아코디언 */}
-<div className="grid grid-cols-1 items-start gap-4 bg-[#fbfcf8] p-4 sm:p-5 md:grid-cols-2">
-
-  {/* INST 영상 영역 */}
-  <div className="overflow-hidden rounded-2xl border border-[#dce8c6] bg-white">
-
-    <button
-      type="button"
-      onClick={() => setInstExpanded(!instExpanded)}
-      className="flex w-full items-center justify-between px-5 py-4 text-left transition hover:bg-[#f7f9f0]"
-    >
-      <div>
-        <h3 className="font-bold text-[#416b36]">
-          ▶ INST 영상
-        </h3>
-        <p className="mt-1 text-xs text-[#82936e]">
-          {songMediaModal.inst_url?.trim()
-            ? "등록된 INST 영상"
-            : "등록된 영상이 없습니다."}
-        </p>
-      </div>
-
-      <span className="text-lg text-[#8caf59]">
-        {instExpanded ? "−" : "+"}
-      </span>
-    </button>
-
-    {instExpanded && (
-      <div className="border-t border-[#e4efd5]">
-        <div className="aspect-video w-full max-w-full bg-black">
-          {songMediaModal.inst_url?.trim() &&
-          getYoutubeEmbedUrl(songMediaModal.inst_url) ? (
-            <iframe
-              src={getYoutubeEmbedUrl(songMediaModal.inst_url) || ""}
-              title={`${songMediaModal.title} INST`}
-              className="h-full w-full"
-              allow="autoplay; encrypted-media; picture-in-picture"
-              allowFullScreen
-            />
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center text-white">
-              <span className="text-4xl">♫</span>
-              <p className="text-sm text-white/70">
-                재생할 수 있는 영상이 없어요.
-              </p>
-              <button
-                type="button"
-                onClick={() =>
-                  window.open(
-                    `https://www.youtube.com/results?search_query=${encodeURIComponent(
-                      `${songMediaModal.title} ${songMediaModal.artist} inst`
-                    )}`,
-                    "_blank",
-                    "noopener,noreferrer"
-                  )
-                }
-                className="rounded-xl bg-white px-4 py-2 text-sm font-bold text-[#416b36]"
-              >
-                유튜브에서 검색
-              </button>
-            </div>
-          )}
-        </div>
-
-       
-<div className="border-t border-[#e4efd5] px-4 py-3">
-  <div className="flex items-center justify-between gap-3">
-    {songMediaModal.inst_url?.trim() ? (
-      <button
-        type="button"
-        onClick={() =>
-          window.open(
-            songMediaModal.inst_url,
-            "_blank",
-            "noopener,noreferrer"
-          )
-        }
-        className="text-xs font-semibold text-[#8caf59] hover:underline"
-      >
-        유튜브에서 영상 열기 ↗
-      </button>
-    ) : (
-      <span className="text-xs text-[#82936e]">
-        등록된 영상 링크가 없어요.
-      </span>
-    )}
-
-    {isAdmin && (
-      <button
-        type="button"
-        onClick={() => {
-          setInstUrlDraft(songMediaModal.inst_url || "");
-          setIsEditingInstUrl(!isEditingInstUrl);
-        }}
-        className="rounded-lg border border-[#dce8c6] px-3 py-2 text-xs font-bold text-[#416b36] transition hover:bg-[#f7f9f0]"
-      >
-        ✏️ 영상 링크 수정
-      </button>
-    )}
-  </div>
-
-  {isAdmin && isEditingInstUrl && (
-    <div className="mt-3 flex flex-col gap-2">
-      <input
-        type="url"
-        value={instUrlDraft}
-        onChange={(e) => setInstUrlDraft(e.target.value)}
-        placeholder="유튜브 영상 URL을 입력하세요."
-        className="w-full rounded-xl border border-[#dce8c6] px-3 py-2.5 text-sm outline-none focus:border-[#8caf59]"
+      <SongbookModals
+        noticeOpen={noticeOpen}
+        setNoticeOpen={setNoticeOpen}
+        noticeEditing={noticeEditing}
+        setNoticeEditing={setNoticeEditing}
+        notice={notice}
+        noticeTitleDraft={noticeTitleDraft}
+        setNoticeTitleDraft={setNoticeTitleDraft}
+        noticeContentDraft={noticeContentDraft}
+        setNoticeContentDraft={setNoticeContentDraft}
+        isAdmin={isAdmin}
+        noticeSaving={noticeSaving}
+        saveNotice={saveNotice}
+        artistModalOpen={artistModalOpen}
+        setArtistModalOpen={setArtistModalOpen}
+        allArtists={allArtists}
+        artistModalSearch={artistModalSearch}
+        setArtistModalSearch={setArtistModalSearch}
+        artistFilter={artistFilter}
+        setArtistFilter={setArtistFilter}
+        artistSongCounts={artistSongCounts}
       />
 
-      <div className="flex justify-end gap-2">
-        <button
-          type="button"
-          onClick={() => setIsEditingInstUrl(false)}
-          className="rounded-lg border border-[#dce8c6] px-3 py-2 text-xs text-[#82936e]"
-        >
-          취소
-        </button>
+      <SongbookMediaModals
+        songMediaModal={songMediaModal}
+        setSongMediaModal={setSongMediaModal}
+        instExpanded={instExpanded}
+        setInstExpanded={setInstExpanded}
+        isAdmin={isAdmin}
+        instUrlDraft={instUrlDraft}
+        setInstUrlDraft={setInstUrlDraft}
+        isEditingInstUrl={isEditingInstUrl}
+        setIsEditingInstUrl={setIsEditingInstUrl}
+        handleSaveInstUrl={handleSaveInstUrl}
+        savingInstUrl={savingInstUrl}
+        lyricsExpanded={lyricsExpanded}
+        setLyricsExpanded={setLyricsExpanded}
+        isEditingLyrics={isEditingLyrics}
+        setIsEditingLyrics={setIsEditingLyrics}
+        lyricsDraft={lyricsDraft}
+        setLyricsDraft={setLyricsDraft}
+        handleSaveLyrics={handleSaveLyrics}
+        savingLyrics={savingLyrics}
+        editingSong={editingSong}
+        editTitle={editTitle}
+        setEditTitle={setEditTitle}
+        editArtist={editArtist}
+        setEditArtist={setEditArtist}
+        categoryList={categoryList}
+        editCategory={editCategory}
+        toggleEditCategory={toggleEditCategory}
+        editDifficulty={editDifficulty}
+        setEditDifficulty={setEditDifficulty}
+        editInstUrl={editInstUrl}
+        setEditInstUrl={setEditInstUrl}
+        editLyrics={editLyrics}
+        setEditLyrics={setEditLyrics}
+        closeEdit={closeEdit}
+        savingEdit={savingEdit}
+        handleEdit={handleEdit}
+      />
 
-        <button
-          type="button"
-          onClick={handleSaveInstUrl}
-          disabled={savingInstUrl}
-          className="rounded-lg bg-[#8caf59] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#769c48] disabled:opacity-50"
-        >
-          {savingInstUrl ? "저장 중..." : "저장"}
-        </button>
-      </div>
-    </div>
-  )}
-</div>
-
-      </div>
-    )}
-  </div>
-
-  
-
-{/* 가사 영역 */}
-<div className="overflow-hidden rounded-2xl border border-[#dce8c6] bg-white">
-
-  <button
-    type="button"
-    onClick={() => setLyricsExpanded(!lyricsExpanded)}
-    className="flex w-full items-center justify-between px-5 py-4 text-left transition hover:bg-[#f7f9f0]"
-  >
-    <div>
-      <h3 className="font-bold text-[#416b36]">
-        ♬ 가사
-      </h3>
-      <p className="mt-1 text-xs text-[#82936e]">
-        {songMediaModal.lyrics?.trim()
-          ? "등록된 가사"
-          : "등록된 가사가 없습니다."}
-      </p>
-    </div>
-
-    <div className="flex shrink-0 items-center gap-3">
-      {isAdmin && (
-        <span
-          role="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            if (!isEditingLyrics) {
-              setLyricsDraft(songMediaModal.lyrics || "");
-              setLyricsExpanded(true);
-            }
-            setIsEditingLyrics(!isEditingLyrics);
-          }}
-          className="rounded-lg border border-[#dce8c6] bg-white px-3 py-2 text-xs font-bold text-[#416b36] transition hover:bg-[#edf5df]"
-        >
-          {isEditingLyrics ? "수정 취소" : "✏️ 가사 수정"}
-        </span>
-      )}
-
-      <span className="text-lg text-[#8caf59]">
-        {lyricsExpanded ? "−" : "+"}
-      </span>
-    </div>
-  </button>
-
-  {lyricsExpanded && (
-    <div className="border-t border-[#e4efd5]">
-
-      {/* 가사 수정 모드 */}
-      {isAdmin && isEditingLyrics ? (
-        <div className="p-4">
-          <textarea
-            value={lyricsDraft}
-            onChange={(e) => setLyricsDraft(e.target.value)}
-            placeholder="가사를 입력하세요."
-            rows={14}
-            className="w-full resize-y rounded-xl border border-[#dce8c6] px-4 py-3 text-sm leading-7 text-[#526348] outline-none focus:border-[#8caf59]"
-          />
-
-          <div className="mt-3 flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={() => setIsEditingLyrics(false)}
-              className="rounded-lg border border-[#dce8c6] px-3 py-2 text-xs text-[#82936e]"
-            >
-              취소
-            </button>
-
-            <button
-              type="button"
-              onClick={handleSaveLyrics}
-              disabled={savingLyrics}
-              className="rounded-lg bg-[#8caf59] px-4 py-2 text-xs font-bold text-white transition hover:bg-[#769c48] disabled:opacity-50"
-            >
-              {savingLyrics ? "저장 중..." : "가사 저장"}
-            </button>
-          </div>
-        </div>
-      ) : songMediaModal.lyrics?.trim() ? (
-        <div className="max-h-[55vh] overflow-y-auto px-5 py-5 md:max-h-[460px]">
-          <p className="whitespace-pre-wrap break-words text-sm leading-8 text-[#526348]">
-            {songMediaModal.lyrics}
-          </p>
-        </div>
-      ) : (
-        <div className="flex flex-col items-center gap-3 px-5 py-8 text-center">
-          <span className="text-3xl text-[#dce8c6]">♫</span>
-          <p className="text-sm text-[#82936e]">
-            등록된 가사가 없어요.
-          </p>
-          <button
-            type="button"
-            onClick={() =>
-              window.open(
-                `https://www.google.com/search?q=${encodeURIComponent(
-                  `${songMediaModal.title} ${songMediaModal.artist} 가사`
-                )}`,
-                "_blank",
-                "noopener,noreferrer"
-              )
-            }
-            className="rounded-xl bg-[#8caf59] px-4 py-2 text-sm font-bold text-white transition hover:bg-[#769c48]"
-          >
-            구글에서 가사 검색
-          </button>
-        </div>
-      )}
-    </div>
-  )}
-</div>
-
-</div>
-
-
-      {/* 하단 */}
-      <div className="flex items-center justify-between border-t border-[#e4efd5] bg-[#f7f9f0] px-5 py-3">
-        <span className="text-xs font-medium text-[#a0ad91]">
-          SANGCHU SONGBOOK
-        </span>
-        <button
-          type="button"
-          onClick={() => setSongMediaModal(null)}
-          className="rounded-lg border border-[#dce8c6] bg-white px-4 py-2 text-xs font-bold text-[#416b36] hover:bg-[#edf5df]"
-        >
-          닫기
-        </button>
-      </div>
-    </div>
-  </div>
-)}
-
-      {/* 수정 모달 */}
-      {editingSong && (
-        <div className="fixed inset-0 z-[9999] overflow-y-auto bg-black/40 px-4 py-6">
-  <div className="mx-auto my-auto w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl">
-            <h2 className="text-lg font-bold">
-              노래 수정
-            </h2>
-
-            <p className="mt-1 text-sm text-[#82936e]">
-              노래 정보를 수정해주세요.
-            </p>
-
-            <div className="mt-5">
-              <label className="mb-2 block text-sm font-semibold">
-                노래 제목
-              </label>
-
-              <input
-                value={editTitle}
-                onChange={(e) =>
-                  setEditTitle(
-                    e.target.value
-                  )
-                }
-                className="w-full rounded-xl border border-[#dce8c6] bg-[#f7f9f0] px-4 py-3 text-sm outline-none focus:border-[#8caf59]"
-              />
-            </div>
-
-            <div className="mt-4">
-              <label className="mb-2 block text-sm font-semibold">
-                아티스트
-              </label>
-
-              <input
-                value={editArtist}
-                onChange={(e) =>
-                  setEditArtist(
-                    e.target.value
-                  )
-                }
-                className="w-full rounded-xl border border-[#dce8c6] bg-[#f7f9f0] px-4 py-3 text-sm outline-none focus:border-[#8caf59]"
-              />
-            </div>
-
-            <div className="mt-4">
-              <label className="mb-2 block text-sm font-semibold">
-                카테고리
-              </label>
-              <p className="mb-3 text-xs text-[#82936e]">
-                여러 개를 선택할 수 있습니다.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {categoryList.map((categoryItem) => {
-                  const category = categoryItem.name;
-                  const selected = editCategory.includes(category);
-                  return (
-                    <button
-                      key={categoryItem.id}
-                      type="button"
-                      onClick={() => toggleEditCategory(category)}
-                      className={
-                        selected
-                          ? "rounded-full border border-[#8caf59] bg-[#8caf59] px-3 py-2 text-sm text-white"
-                          : "rounded-full border border-[#dce8c6] bg-white px-3 py-2 text-sm text-[#416b36] hover:bg-[#f7f9f0]"
-                      }
-                    >
-                      {selected && "✓ "}
-                      {category}
-                    </button>
-                  );
-                })}
-              </div>
-              {editCategory.length > 0 && (
-                <p className="mt-2 text-xs text-[#82936e]">
-                  선택됨: {editCategory.join(", ")}
-                </p>
-              )}
-            </div>
-
-            <div className="mt-4">
-              <label className="mb-2 block text-sm font-semibold">
-                난이도
-              </label>
-
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setEditDifficulty(
-                      null
-                    )
-                  }
-                  className={
-                    editDifficulty === null
-                      ? "flex-1 rounded-xl border border-[#8caf59] bg-[#8caf59] py-2 text-sm text-white"
-                      : "flex-1 rounded-xl border border-[#dce8c6] py-2 text-sm text-[#82936e]"
-                  }
-                >
-                  선택 안 함
-                </button>
-
-                {[1, 2, 3, 4, 5].map(
-                  (star) => (
-                    <button
-                      key={star}
-                      type="button"
-                      onClick={() =>
-                        setEditDifficulty(
-                          star
-                        )
-                      }
-                      className={
-                        editDifficulty ===
-                        star
-                          ? "flex-1 rounded-xl border border-[#8caf59] bg-[#8caf59] py-2 text-sm text-white"
-                          : "flex-1 rounded-xl border border-[#dce8c6] bg-white py-2 text-sm"
-                      }
-                    >
-                      {"⭐".repeat(
-                        star
-                      )}
-                    </button>
-                  )
-                )}
-              </div>
-            </div>
-{/* INST / MR 링크 */}
-<div className="mt-4">
-  <label className="mb-2 block text-sm font-semibold">
-    INST / MR 링크
-  </label>
-  <input
-    type="url"
-    value={editInstUrl}
-    onChange={(e) => setEditInstUrl(e.target.value)}
-    placeholder="YouTube 또는 INST 영상 주소"
-    className="w-full rounded-xl border border-[#dce8c6] bg-[#f7f9f0] px-4 py-3 text-sm outline-none focus:border-[#8caf59]"
-  />
-  <p className="mt-1 text-xs text-[#82936e]">
-    입력한 주소는 앨범 커버의 INST 버튼에 연결됩니다.
-  </p>
-</div>
-
-{/* 가사 */}
-<div className="mt-4">
-  <label className="mb-2 block text-sm font-semibold">
-    노래 가사
-  </label>
-  <textarea
-    value={editLyrics}
-    onChange={(e) => setEditLyrics(e.target.value)}
-    rows={8}
-    placeholder="가사를 직접 입력해주세요. 줄바꿈도 그대로 표시됩니다."
-    className="w-full resize-y rounded-xl border border-[#dce8c6] bg-[#f7f9f0] px-4 py-3 text-sm leading-6 outline-none focus:border-[#8caf59]"
-  />
-</div>
-            <div className="mt-6 flex gap-2">
-              <button
-                onClick={closeEdit}
-                disabled={savingEdit}
-                className="flex-1 rounded-xl border border-[#dce8c6] px-4 py-3 text-sm font-medium text-[#8caf59] transition hover:bg-[#f7f9f0] disabled:opacity-50"
-              >
-                취소
-              </button>
-
-              <button
-                onClick={handleEdit}
-                disabled={savingEdit}
-                className="flex-1 rounded-xl bg-[#8caf59] px-4 py-3 text-sm font-medium text-white transition hover:bg-[#739b45] disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {savingEdit
-                  ? "저장 중..."
-                  : "수정 저장"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
+      {activeTab === "songbook" && (
+        <>
       {/* 본문 */}
       <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)] xl:gap-8">
@@ -3553,6 +2823,14 @@ const matchesCategory =
         </div>
         </div>
       </section>
+        </>
+      )}
+
+      {activeTab === "stats" && (
+        <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
+          <SongStats isAdmin={isAdmin} />
+        </section>
+      )}
 
       <footer className="mx-auto max-w-7xl px-6 py-10 text-center text-xs text-[#a0ad91]">
         SANGCHU SONGBOOK

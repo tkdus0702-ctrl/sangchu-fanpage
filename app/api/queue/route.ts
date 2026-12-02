@@ -93,6 +93,7 @@ export async function POST(request: Request) {
   }
 }
 
+
 // Queue 수정: 관리자만 가능
 export async function PATCH(request: Request) {
   if (!(await isAdmin())) {
@@ -112,35 +113,100 @@ export async function PATCH(request: Request) {
       );
     }
 
-    let update: Record<string, unknown>;
+    // 대상 Queue 항목 조회
+    const { data: currentItem, error: readError } = await supabaseAdmin
+      .from("song_queue")
+      .select("*")
+      .eq("id", id)
+      .single();
 
+    if (readError || !currentItem) {
+      return NextResponse.json(
+        { success: false, message: "Queue 항목을 찾을 수 없습니다." },
+        { status: 404 }
+      );
+    }
+
+    // 노래 완료 처리
     if (action === "complete") {
-      update = { completed: true };
-    } else if (action === "reopen") {
-      update = { completed: false };
-    } else if (
+      const { data, error } = await supabaseAdmin
+        .from("song_queue")
+        .update({ completed: true })
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      // 이미 완료된 항목이면 중복 기록하지 않음
+      if (!currentItem.completed) {
+        const { error: historyError } = await supabaseAdmin
+          .from("song_play_history")
+          .insert({
+            queue_id: currentItem.id,
+            song_id: currentItem.song_id,
+            title: currentItem.title,
+            artist: currentItem.artist,
+            sung_at: new Date().toISOString(),
+          });
+
+        if (historyError) {
+          // 기록 저장 실패 시 완료 상태 되돌리기
+          await supabaseAdmin
+            .from("song_queue")
+            .update({ completed: false })
+            .eq("id", id);
+
+          throw historyError;
+        }
+      }
+
+      return NextResponse.json({ success: true, item: data });
+    }
+
+    // 완료 취소 및 해당 기록 삭제
+    if (action === "reopen") {
+      const { data, error } = await supabaseAdmin
+        .from("song_queue")
+        .update({ completed: false })
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      const { error: historyError } = await supabaseAdmin
+        .from("song_play_history")
+        .delete()
+        .eq("queue_id", id);
+
+      if (historyError) throw historyError;
+
+      return NextResponse.json({ success: true, item: data });
+    }
+
+    // 순서 변경
+    if (
       action === "move" &&
       Number.isInteger(position) &&
       position >= 0
     ) {
-      update = { position };
-    } else {
-      return NextResponse.json(
-        { success: false, message: "잘못된 작업입니다." },
-        { status: 400 }
-      );
+      const { data, error } = await supabaseAdmin
+        .from("song_queue")
+        .update({ position })
+        .eq("id", id)
+        .select()
+        .single();
+
+      if (error) throw error;
+
+      return NextResponse.json({ success: true, item: data });
     }
 
-    const { data, error } = await supabaseAdmin
-      .from("song_queue")
-      .update(update)
-      .eq("id", id)
-      .select()
-      .single();
-
-    if (error) throw error;
-
-    return NextResponse.json({ success: true, item: data });
+    return NextResponse.json(
+      { success: false, message: "잘못된 작업입니다." },
+      { status: 400 }
+    );
   } catch (error) {
     console.error(error);
     return NextResponse.json(
@@ -149,6 +215,7 @@ export async function PATCH(request: Request) {
     );
   }
 }
+
 
 // Queue 삭제 및 전체 초기화: 관리자만 가능
 export async function DELETE(request: Request) {

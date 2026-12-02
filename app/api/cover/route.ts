@@ -1,1234 +1,1021 @@
+
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { isAdmin } from "@/lib/admin";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 const supabaseAdmin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SECRET_KEY!
 );
 
-/* =========================================================
-   공통
-========================================================= */
+const BUGS_API = "https://m.bugs.co.kr/api/getSearchList";
+
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36";
+
+type CoverResult = {
+  url: string;
+  source: "bugs" | "youtube";
+};
+
+function normalize(value: string) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function compact(value: string) {
+  return normalize(value).replace(/\s/g, "");
+}
+
+function compactAll(value: string) {
+  return String(value || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/* =====================================================
+   가수 별칭
+===================================================== */
+
+const ARTIST_ALIASES: Record<string, string[]> = {
+  "소유": ["soyou", "so you"],
+  "정기고": ["junggigo", "jung gi go", "jung ki go"],
+  "릴보이": ["lil boi", "lilboi"],
+  "에스파": ["aespa"],
+  "아이유": ["iu"],
+  "태연": ["taeyeon", "tae yeon"],
+  "백예린": ["yerin baek"],
+  "지코": ["zico"],
+  "청하": ["chungha"],
+  "화사": ["hwasa"],
+  "제니": ["jennie"],
+  "로제": ["rosé", "rose"],
+  "방탄소년단": ["bts"],
+  "정국": ["jungkook"],
+  "뷔": ["v", "taehyung"],
+  "지민": ["jimin"],
+  "악뮤": ["akmu", "악동뮤지션"],
+  "볼빨간사춘기": ["bol4"],
+  "허니웍스": ["honeyworks", "honey works"],
+};
+
+function getArtistAliases(value: string) {
+  const aliases = new Set<string>();
+  const original = String(value || "").trim();
+
+  if (!original) return [];
+
+  aliases.add(compactAll(original));
+
+  const matches = original.matchAll(/\(([^)]+)\)/g);
+
+  for (const match of matches) {
+    if (match[1]) {
+      aliases.add(compactAll(match[1]));
+    }
+  }
+
+  const base = original.replace(/\([^)]*\)/g, " ");
+  aliases.add(compactAll(base));
+
+  for (const [korean, alternatives] of Object.entries(
+    ARTIST_ALIASES
+  )) {
+    const normalizedKorean = compactAll(korean);
+
+    if (
+      [...aliases].some(
+        (alias) =>
+          alias === normalizedKorean ||
+          alternatives.some(
+            (alternative) =>
+              alias === compactAll(alternative)
+          )
+      )
+    ) {
+      aliases.add(normalizedKorean);
+
+      for (const alternative of alternatives) {
+        aliases.add(compactAll(alternative));
+      }
+    }
+  }
+
+  return [...aliases].filter(Boolean);
+}
+
+function splitArtists(value: string) {
+  return String(value || "")
+    .split(/[,，&＆+＋/／]|(?:\s+x\s+)/i)
+    .map((artist) => artist.trim())
+    .filter(Boolean);
+}
+
+function similarity(a: string, b: string) {
+  const aa = compact(a);
+  const bb = compact(b);
+
+  if (!aa || !bb) return 0;
+  if (aa === bb) return 1;
+
+  if (aa.includes(bb) || bb.includes(aa)) {
+    return Math.min(
+      0.98,
+      Math.min(aa.length, bb.length) /
+        Math.max(aa.length, bb.length) +
+        0.15
+    );
+  }
+
+  const previous = Array.from(
+    { length: bb.length + 1 },
+    (_, i) => i
+  );
+
+  for (let i = 1; i <= aa.length; i++) {
+    const current = [i];
+
+    for (let j = 1; j <= bb.length; j++) {
+      const cost = aa[i - 1] === bb[j - 1] ? 0 : 1;
+
+      current[j] = Math.min(
+        current[j - 1] + 1,
+        previous[j] + 1,
+        previous[j - 1] + cost
+      );
+    }
+
+    for (let j = 0; j <= bb.length; j++) {
+      previous[j] = current[j];
+    }
+  }
+
+  return (
+    1 -
+    previous[bb.length] /
+      Math.max(aa.length, bb.length)
+  );
+}
+
+function artistSimilarity(a: string, b: string) {
+  const aliasesA = getArtistAliases(a);
+  const aliasesB = getArtistAliases(b);
+
+  let best = 0;
+
+  for (const aa of aliasesA) {
+    for (const bb of aliasesB) {
+      best = Math.max(best, similarity(aa, bb));
+    }
+  }
+
+  return best;
+}
+
+function artistCoverage(
+  requestedArtist: string,
+  candidateText: string
+) {
+  const requestedArtists = splitArtists(requestedArtist);
+  const candidate = compactAll(candidateText);
+
+  if (!requestedArtists.length || !candidate) {
+    return 0;
+  }
+
+  let matched = 0;
+
+  for (const artist of requestedArtists) {
+    const aliases = getArtistAliases(artist);
+
+    const found = aliases.some(
+      (alias) => alias.length >= 2 && candidate.includes(alias)
+    );
+
+    if (found) matched += 1;
+  }
+
+  return matched / requestedArtists.length;
+}
+
+/* =====================================================
+   곡 제목 별칭
+===================================================== */
+
+const TITLE_ALIASES: Record<string, string[]> = {
+  "팬서비스": ["ファンサ", "fan service", "fansa"],
+};
+
+function getTitleAliases(value: string) {
+  const aliases = new Set<string>();
+  const original = String(value || "").trim();
+
+  if (!original) return [];
+
+  aliases.add(original);
+
+  const normalized = compactAll(original);
+
+  for (const [title, alternatives] of Object.entries(
+    TITLE_ALIASES
+  )) {
+    const normalizedTitle = compactAll(title);
+    const normalizedAlternatives = alternatives.map(
+      compactAll
+    );
+
+    if (
+      normalized === normalizedTitle ||
+      normalizedAlternatives.includes(normalized)
+    ) {
+      aliases.add(title);
+
+      for (const alternative of alternatives) {
+        aliases.add(alternative);
+      }
+    }
+  }
+
+  return [...aliases].filter(Boolean);
+}
+
+function titleMatchScore(
+  candidateTitle: string,
+  requestedTitle: string
+) {
+  const candidate = compactAll(candidateTitle);
+  const requestedAliases = getTitleAliases(requestedTitle);
+
+  if (!candidate || !requestedAliases.length) return 0;
+
+  let best = 0;
+
+  for (const alias of requestedAliases) {
+    const normalizedAlias = compactAll(alias);
+
+    if (!normalizedAlias) continue;
+
+    if (candidate === normalizedAlias) {
+      best = Math.max(best, 1);
+    } else if (candidate.includes(normalizedAlias)) {
+      best = Math.max(best, 0.98);
+    } else if (normalizedAlias.includes(candidate)) {
+      best = Math.max(best, 0.85);
+    } else {
+      best = Math.max(
+        best,
+        similarity(candidateTitle, alias)
+      );
+    }
+  }
+
+  return best;
+}
+
+/* =====================================================
+   공통 fetch
+===================================================== */
 
 async function fetchWithTimeout(
   url: string,
-  options: RequestInit = {},
   timeout = 10000
 ) {
   const controller = new AbortController();
 
-  const timer = setTimeout(() => {
-    controller.abort();
-  }, timeout);
+  const timer = setTimeout(
+    () => controller.abort(),
+    timeout
+  );
 
   try {
     return await fetch(url, {
-      ...options,
       signal: controller.signal,
       cache: "no-store",
+      headers: {
+        "User-Agent": USER_AGENT,
+        Accept: "application/json,text/plain,*/*",
+        Referer: "https://m.bugs.co.kr/",
+      },
     });
   } finally {
     clearTimeout(timer);
   }
 }
 
-function normalize(text: string) {
-  return String(text || "")
-    .toLowerCase()
-    .replace(/\([^)]*\)/g, "")
-    .replace(/\[[^\]]*\]/g, "")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+/* =====================================================
+   Bugs 검색
+===================================================== */
+
+async function fetchBugsList(query: string) {
+  const url =
+    `${BUGS_API}?type=track` +
+    `&query=${encodeURIComponent(query)}` +
+    `&page=1&size=50`;
+
+  const response = await fetchWithTimeout(url, 12000);
+
+  if (!response.ok) {
+    throw new Error(`Bugs API HTTP ${response.status}`);
+  }
+
+  const data = await response.json();
+
+  return Array.isArray(data?.list) ? data.list : [];
 }
 
-function normalizeCompact(text: string) {
-  return normalize(text).replace(/\s/g, "");
+function getBugsArtist(item: any) {
+  const artists = Array.isArray(item?.artists)
+    ? item.artists
+    : [];
+
+  return artists
+    .map((artist: any) => artist?.artist_nm || "")
+    .filter(Boolean)
+    .join(", ");
 }
 
-function similarity(a: string, b: string) {
-  const aa = normalizeCompact(a);
-  const bb = normalizeCompact(b);
+function getBugsAlbumImage(albumId: string) {
+  const folder = albumId.slice(0, -2);
 
-  if (!aa || !bb) return 0;
-
-  if (aa === bb) return 1;
-
-  if (aa.includes(bb) || bb.includes(aa)) {
-    return 0.85;
-  }
-
-  const shorter =
-    aa.length < bb.length ? aa : bb;
-
-  const longer =
-    aa.length < bb.length ? bb : aa;
-
-  let same = 0;
-
-  for (const char of shorter) {
-    if (longer.includes(char)) {
-      same++;
-    }
-  }
-
-  return same / longer.length;
+  return (
+    `https://image.bugsm.co.kr/album/images/1000/` +
+    `${folder}/${albumId}.jpg`
+  );
 }
 
-/* =========================================================
-   이미지 URL
-========================================================= */
-
-function normalizeImageUrl(
-  url: string,
-  baseUrl = "https://music.bugs.co.kr/"
-) {
-  if (!url) return null;
-
-  let value = String(url).trim();
-
-  value = value
-    .replace(/^["']|["']$/g, "")
-    .trim();
-
-  if (value.startsWith("//")) {
-    value = "https:" + value;
-  }
-
-  if (value.startsWith("/")) {
-    try {
-      value = new URL(
-        value,
-        baseUrl
-      ).href;
-    } catch {
-      return null;
-    }
-  }
-
-  if (!/^https?:\/\//i.test(value)) {
-    return null;
-  }
-
-  const lower = value.toLowerCase();
-
-  if (
-    lower.includes("logo") ||
-    lower.includes("loading") ||
-    lower.includes("placeholder") ||
-    lower.includes("default") ||
-    lower.includes("icon")
-  ) {
-    return null;
-  }
-
-  return value;
-}
-
-/* =========================================================
-   이미지 확인
-========================================================= */
-
-async function checkImage(url: string) {
-  try {
-    const response = await fetchWithTimeout(
-      url,
-      {
-        method: "GET",
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-          Referer:
-            "https://music.bugs.co.kr/",
-        },
-      },
-      7000
-    );
-
-    if (!response.ok) {
-      console.log(
-        "이미지 HTTP 오류:",
-        response.status,
-        url
-      );
-
-      return false;
-    }
-
-    const contentType =
-      response.headers.get(
-        "content-type"
-      ) || "";
-
-    if (
-      contentType.startsWith("image/")
-    ) {
-      return true;
-    }
-
-    console.log(
-      "이미지가 아님:",
-      contentType,
-      url
-    );
-
-    return false;
-  } catch (error) {
-    console.log(
-      "이미지 확인 오류:",
-      url,
-      error
-    );
-
-    return false;
-  }
-}
-
-/* =========================================================
-   Bugs 앨범 페이지에서 실제 커버 URL 찾기
-========================================================= */
-
-async function getBugsAlbumImages(
-  albumId: string
-) {
-  const pageUrl =
-    `https://music.bugs.co.kr/album/${albumId}`;
-
-  console.log(
-    "Bugs 앨범 페이지 확인:",
-    pageUrl
+function isBugsMr(item: any) {
+  const text = normalize(
+    `${item?.track_title || ""} ${item?.album?.title || ""} ${getBugsArtist(item)}`
   );
 
-  try {
-    const response =
-      await fetchWithTimeout(
-        pageUrl,
-        {
-          headers: {
-            "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-            Accept:
-              "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-            Referer:
-              "https://music.bugs.co.kr/",
-          },
-        },
-        12000
-      );
+  const blockedWords = [
+    "mr",
+    "반주",
+    "노래방",
+    "karaoke",
+    "멜로디",
+    "inst",
+    "instrumental",
+  ];
 
-    if (!response.ok) {
-      console.log(
-        "Bugs 앨범 페이지 HTTP 오류:",
-        response.status
-      );
-
-      return [];
-    }
-
-    const html =
-      await response.text();
-
-    const urls = new Set<string>();
-
-    /* -----------------------------------------------------
-       img src / data-src
-    ----------------------------------------------------- */
-
-    const imgRegex =
-      /<(?:img|source)[^>]+?(?:src|data-src|data-original|data-lazy-src|data-image)=["']([^"']+)["']/gi;
-
-    let match: RegExpExecArray | null;
-
-    while (
-      (match = imgRegex.exec(html)) !== null
-    ) {
-      const url =
-        normalizeImageUrl(
-          match[1],
-          pageUrl
-        );
-
-      if (
-        url &&
-        url.includes(
-          "image.bugsm.co.kr"
-        )
-      ) {
-        urls.add(url);
-      }
-    }
-
-    /* -----------------------------------------------------
-       OG IMAGE
-
-       property="og:image" content="..."
-       또는
-       content="..." property="og:image"
-    ----------------------------------------------------- */
-
-    const ogRegex1 =
-      /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["'][^>]*>/gi;
-
-    while (
-      (match = ogRegex1.exec(html)) !== null
-    ) {
-      const url =
-        normalizeImageUrl(
-          match[1],
-          pageUrl
-        );
-
-      if (
-        url &&
-        url.includes(
-          "image.bugsm.co.kr"
-        )
-      ) {
-        urls.add(url);
-      }
-    }
-
-    const ogRegex2 =
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["'][^>]*>/gi;
-
-    while (
-      (match = ogRegex2.exec(html)) !== null
-    ) {
-      const url =
-        normalizeImageUrl(
-          match[1],
-          pageUrl
-        );
-
-      if (
-        url &&
-        url.includes(
-          "image.bugsm.co.kr"
-        )
-      ) {
-        urls.add(url);
-      }
-    }
-
-    /* -----------------------------------------------------
-       srcset
-    ----------------------------------------------------- */
-
-    const srcsetRegex =
-      /(?:srcset|data-srcset)=["']([^"']+)["']/gi;
-
-    while (
-      (match =
-        srcsetRegex.exec(html)) !== null
-    ) {
-      const parts =
-        match[1].split(",");
-
-      for (const part of parts) {
-        const urlPart =
-          part
-            .trim()
-            .split(/\s+/)[0];
-
-        const url =
-          normalizeImageUrl(
-            urlPart,
-            pageUrl
-          );
-
-        if (
-          url &&
-          url.includes(
-            "image.bugsm.co.kr"
-          )
-        ) {
-          urls.add(url);
-        }
-      }
-    }
-
-    /* -----------------------------------------------------
-       HTML에 직접 들어있는 Bugs 이미지
-    ----------------------------------------------------- */
-
-    const directRegex =
-      /https?:\/\/image\.bugsm\.co\.kr\/album\/images\/[^"'<> )]+/gi;
-
-    while (
-      (match =
-        directRegex.exec(html)) !== null
-    ) {
-      const url = match[0]
-        .replace(
-          /&amp;/g,
-          "&"
-        )
-        .replace(
-          /[),;]+$/g,
-          ""
-        );
-
-      if (url) {
-        urls.add(url);
-      }
-    }
-
-    const result =
-      Array.from(urls)
-        .filter((url) => {
-          const lower =
-            url.toLowerCase();
-
-          return (
-            !lower.includes("logo") &&
-            !lower.includes("icon") &&
-            !lower.includes("loading") &&
-            !lower.includes("default")
-          );
-        })
-        .sort((a, b) => {
-          const score = (
-            url: string
-          ) => {
-            let value = 0;
-
-            if (
-              url.includes(
-                "/1000/"
-              )
-            ) {
-              value += 100;
-            }
-
-            if (
-              url.includes(
-                "/500/"
-              )
-            ) {
-              value += 80;
-            }
-
-            if (
-              url.includes(
-                "/300/"
-              )
-            ) {
-              value += 60;
-            }
-
-            if (
-              url.includes(
-                "/200/"
-              )
-            ) {
-              value += 40;
-            }
-
-            if (
-              url.includes(
-                "/100/"
-              )
-            ) {
-              value += 20;
-            }
-
-            return value;
-          };
-
-          return (
-            score(b) -
-            score(a)
-          );
-        });
-
-    console.log(
-      "Bugs 앨범 이미지 후보:",
-      result.slice(0, 10)
-    );
-
-    return result;
-  } catch (error) {
-    console.log(
-      "Bugs 앨범 페이지 오류:",
-      error
-    );
-
-    return [];
-  }
+  return blockedWords.some((word) =>
+    text.includes(normalize(word))
+  );
 }
 
-/* =========================================================
-   Bugs 검색
-========================================================= */
+function selectBugsCandidate(
+  list: any[],
+  title: string,
+  artist: string
+): CoverResult | null {
+  const candidates = list
+    .map((item: any) => {
+      const bugsTitle = item?.track_title || "";
+      const bugsArtist = getBugsArtist(item);
+
+      const albumId = String(
+        item?.album?.album_id || ""
+      );
+
+      if (
+        !bugsTitle ||
+        !albumId ||
+        !/^\d+$/.test(albumId) ||
+        isBugsMr(item)
+      ) {
+        return null;
+      }
+
+      const titleScore = titleMatchScore(
+        bugsTitle,
+        title
+      );
+
+      const artistFieldScore = artistCoverage(
+        artist,
+        bugsArtist
+      );
+
+      const artistTitleScore = artistCoverage(
+        artist,
+        bugsTitle
+      );
+
+      const artistScore = Math.max(
+        artistFieldScore,
+        artistTitleScore
+      );
+
+      const score =
+        titleScore * 0.65 +
+        artistScore * 0.35;
+
+      return {
+        title: bugsTitle,
+        artist: bugsArtist,
+        albumId,
+        albumTitle: item?.album?.title || "",
+        titleScore,
+        artistScore,
+        score,
+      };
+    })
+    .filter(Boolean)
+    .sort(
+      (a: any, b: any) => b.score - a.score
+    );
+
+  console.log(
+    "[cover] Bugs 후보:",
+    candidates.slice(0, 5)
+  );
+
+  const best = candidates.find(
+    (candidate: any) =>
+      candidate.titleScore >= 0.65 &&
+      candidate.artistScore >= 0.5
+  ) as any;
+
+  if (!best) return null;
+
+  const imageUrl = getBugsAlbumImage(best.albumId);
+
+  console.log(
+    "[cover] Bugs 선택:",
+    best.title,
+    best.artist,
+    best.albumId,
+    imageUrl
+  );
+
+  return {
+    url: imageUrl,
+    source: "bugs",
+  };
+}
 
 async function searchBugs(
   title: string,
   artist: string
-) {
+): Promise<CoverResult | null> {
   try {
-    const query =
-      encodeURIComponent(
-        `${title} ${artist}`
-      );
-
-    const searchUrl =
-      `https://music.bugs.co.kr/search/track?q=${query}`;
-
-    console.log(
-      "Bugs 검색:",
-      searchUrl
+    const firstList = await fetchBugsList(
+      `${title} ${artist}`
     );
 
-    const response =
-      await fetchWithTimeout(
-        searchUrl,
-        {
-          headers: {
-            "User-Agent":
-              "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-            Referer:
-              "https://music.bugs.co.kr/",
-          },
-        },
-        12000
-      );
-
-    if (!response.ok) {
-      console.log(
-        "Bugs 검색 실패:",
-        response.status
-      );
-
-      return null;
-    }
-
-    const html =
-      await response.text();
-
-    const titleNorm =
-      normalizeCompact(title);
-
-    const artistNorm =
-      normalizeCompact(artist);
-
-    /* -----------------------------------------------------
-       앨범 ID 추출
-    ----------------------------------------------------- */
-
-    const albumIds =
-      new Set<string>();
-
-    const albumRegex =
-      /(?:href|data-href)=["'](?:https?:\/\/music\.bugs\.co\.kr)?\/album\/(\d+)["']/gi;
-
-    let match: RegExpExecArray | null;
-
-    while (
-      (match =
-        albumRegex.exec(html)) !== null
-    ) {
-      albumIds.add(match[1]);
-    }
-
-    /* -----------------------------------------------------
-       이미지 URL도 직접 확인
-    ----------------------------------------------------- */
-
-    const directImages =
-      [
-        ...html.matchAll(
-          /https?:\/\/image\.bugsm\.co\.kr\/album\/images\/[^"'<> )]+/gi
-        ),
-      ].map(
-        (item) =>
-          item[0]
-      );
-
-    /* -----------------------------------------------------
-       검색 결과 주변 텍스트로 점수 계산
-    ----------------------------------------------------- */
-
-    const blocks =
-      html.split(
-        /<\/tr>|<\/li>|<\/article>/i
-      );
-
-    const scoredAlbums: {
-      id: string;
-      score: number;
-    }[] = [];
-
-    for (const block of blocks) {
-      const idMatch =
-        block.match(
-          /\/album\/(\d+)/i
-        );
-
-      if (!idMatch) {
-        continue;
-      }
-
-      const id =
-        idMatch[1];
-
-      const text =
-        block
-          .replace(
-            /<[^>]+>/g,
-            " "
-          )
-          .replace(
-            /\s+/g,
-            " "
-          )
-          .trim();
-
-      const compact =
-        normalizeCompact(
-          text
-        );
-
-      let score = 0;
-
-      if (
-        compact.includes(
-          titleNorm
-        )
-      ) {
-        score += 10;
-      }
-
-      if (
-        compact.includes(
-          artistNorm
-        )
-      ) {
-        score += 8;
-      }
-
-      if (
-        compact ===
-        titleNorm
-      ) {
-        score += 5;
-      }
-
-      if (score > 0) {
-        scoredAlbums.push({
-          id,
-          score,
-        });
-      }
-    }
-
-    /* -----------------------------------------------------
-       중복 제거 + 점수순
-    ----------------------------------------------------- */
-
-    const rankedIds =
-      Array.from(
-        new Set([
-          ...scoredAlbums
-            .sort(
-              (a, b) =>
-                b.score -
-                a.score
-            )
-            .map(
-              (item) =>
-                item.id
-            ),
-          ...Array.from(
-            albumIds
-          ),
-        ])
-      ).slice(0, 10);
-
     console.log(
-      "Bugs 앨범 후보:",
-      rankedIds
+      "[cover] Bugs 1차 검색 결과:",
+      firstList.length
     );
 
-    /* -----------------------------------------------------
-       앨범 페이지 확인
-    ----------------------------------------------------- */
+    const firstResult = selectBugsCandidate(
+      firstList,
+      title,
+      artist
+    );
 
-    for (const albumId of rankedIds) {
-      try {
-        const albumUrl =
-          `https://music.bugs.co.kr/album/${albumId}`;
+    if (firstResult) return firstResult;
 
-        const albumResponse =
-          await fetchWithTimeout(
-            albumUrl,
-            {
-              headers: {
-                "User-Agent":
-                  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36",
-                Referer:
-                  "https://music.bugs.co.kr/",
-              },
-            },
-            10000
-          );
+    const secondList = await fetchBugsList(title);
 
-        if (
-          !albumResponse.ok
-        ) {
-          continue;
-        }
+    console.log(
+      "[cover] Bugs 제목 검색 결과:",
+      secondList.length
+    );
 
-        const albumHtml =
-          await albumResponse.text();
+    const secondResult = selectBugsCandidate(
+      secondList,
+      title,
+      artist
+    );
 
-        const albumText =
-          albumHtml
-            .replace(
-              /<[^>]+>/g,
-              " "
-            )
-            .replace(
-              /\s+/g,
-              " "
-            );
+    if (secondResult) return secondResult;
 
-        const titleScore =
-          similarity(
-            albumText,
-            title
-          );
-
-        const artistScore =
-          similarity(
-            albumText,
-            artist
-          );
-
-        const combinedScore =
-          titleScore * 0.65 +
-          artistScore * 0.35;
-
-        console.log(
-          "Bugs 후보 확인:",
-          albumId,
-          combinedScore
-        );
-
-        /*
-          앨범 페이지 안에서 실제 이미지 찾기
-        */
-
-        const images =
-          await getBugsAlbumImages(
-            albumId
-          );
-
-        for (const imageUrl of images) {
-          console.log(
-            "Bugs 이미지 후보:",
-            imageUrl
-          );
-
-          if (
-            await checkImage(
-              imageUrl
-            )
-          ) {
-            console.log(
-              "Bugs 커버 발견:",
-              imageUrl
-            );
-
-            return {
-              url: imageUrl,
-              source: "bugs",
-            };
-          }
-        }
-
-        /*
-          검색 HTML에서 발견한 이미지
-        */
-
-        for (const imageUrl of directImages) {
-          if (
-            await checkImage(
-              imageUrl
-            )
-          ) {
-            console.log(
-              "Bugs 검색 이미지 발견:",
-              imageUrl
-            );
-
-            return {
-              url: imageUrl,
-              source: "bugs",
-            };
-          }
-        }
-      } catch (error) {
-        console.log(
-          "Bugs 앨범 확인 오류:",
-          albumId,
-          error
-        );
-      }
-    }
+    console.log(
+      "[cover] 일치하는 Bugs 결과 없음:",
+      title,
+      artist
+    );
 
     return null;
   } catch (error) {
-    console.log(
-      "Bugs 검색 오류:",
-      error
-    );
-
+    console.error("[cover] Bugs API 오류:", error);
     return null;
   }
 }
 
-/* =========================================================
-   YouTube
-========================================================= */
+/* =====================================================
+   YouTube 검색
+===================================================== */
+
+function buildYouTubeQueries(
+  title: string,
+  artist: string
+) {
+  const queries = new Set<string>();
+
+  const originalTitle = title.trim();
+  const originalArtist = artist.trim();
+
+  // 괄호 안의 표기를 제거한 가수명
+  const cleanArtist = originalArtist
+    .replace(/\([^)]*\)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  // 괄호 안의 표기 추출
+  const parentheticalArtists = [
+    ...originalArtist.matchAll(/\(([^)]+)\)/g),
+  ]
+    .map((match) => match[1].trim())
+    .filter(Boolean);
+
+  // 1. 제목만 검색: 가수명이 검색을 방해하지 않도록 우선 확보
+  queries.add(originalTitle);
+
+  // 2. 제목 + 괄호 제거 가수명
+  if (cleanArtist) {
+    queries.add(`${originalTitle} ${cleanArtist}`);
+  }
+
+  // 3. 제목 + 원래 가수명
+  if (originalArtist) {
+    queries.add(`${originalTitle} ${originalArtist}`);
+  }
+
+  // 4. 제목 + 괄호 안 가수명
+  for (const name of parentheticalArtists) {
+    queries.add(`${originalTitle} ${name}`);
+  }
+
+  // 5. 제목 별칭 + 가수명
+  for (const titleAlias of getTitleAliases(originalTitle)) {
+    if (titleAlias !== originalTitle) {
+      queries.add(
+        cleanArtist
+          ? `${titleAlias} ${cleanArtist}`
+          : titleAlias
+      );
+    }
+  }
+
+  // 6. 제목 + 등록된 가수 별칭
+  for (const artistAlias of getArtistAliases(originalArtist)) {
+    if (
+      artistAlias &&
+      artistAlias !== compactAll(originalArtist) &&
+      artistAlias.length >= 2
+    ) {
+      queries.add(`${originalTitle} ${artistAlias}`);
+    }
+  }
+
+  return [...queries]
+    .map((query) => query.trim())
+    .filter(Boolean)
+    .slice(0, 5);
+}
 
 async function searchYouTube(
   title: string,
   artist: string
-) {
-  const apiKey =
-    process.env.YOUTUBE_API_KEY;
+): Promise<CoverResult | null> {
+  const apiKey = process.env.YOUTUBE_API_KEY;
 
   if (!apiKey) {
-    console.log(
-      "YOUTUBE_API_KEY 없음"
-    );
-
-    return {
-      limited: true,
-    };
+    console.error("[cover] YOUTUBE_API_KEY 없음");
+    return null;
   }
 
   try {
-    const query =
-      encodeURIComponent(
-        `${title} ${artist} official MV`
-      );
+    const queries = buildYouTubeQueries(title, artist);
 
-    const url =
-      `https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=10&q=${query}&key=${apiKey}`;
+    console.log(
+      "[cover] YouTube 검색어:",
+      queries
+    );
 
-    const response =
-      await fetchWithTimeout(
-        url,
-        {},
-        10000
-      );
+    const allItems: any[] = [];
+    const seenIds = new Set<string>();
 
-    if (
-      response.status === 403
-    ) {
+    let apiErrorOccurred = false;
+
+    for (const searchQuery of queries) {
+      const url =
+        "https://www.googleapis.com/youtube/v3/search" +
+        `?part=snippet&type=video&maxResults=10` +
+        `&regionCode=KR&relevanceLanguage=ko` +
+        `&q=${encodeURIComponent(searchQuery)}` +
+        `&key=${encodeURIComponent(apiKey)}`;
+
+      let response: Response;
+
+      try {
+        response = await fetchWithTimeout(url, 12000);
+      } catch (error) {
+        apiErrorOccurred = true;
+
+        console.error(
+          "[cover] YouTube 요청 실패:",
+          {
+            query: searchQuery,
+            error:
+              error instanceof Error
+                ? error.message
+                : error,
+          }
+        );
+
+        continue;
+      }
+
+      if (!response.ok) {
+        apiErrorOccurred = true;
+
+        const errorText = await response.text();
+
+        let errorDetail: any = errorText;
+
+        try {
+          errorDetail = JSON.parse(errorText);
+        } catch {
+          // JSON이 아닌 응답은 문자열 그대로 출력
+        }
+
+        console.error(
+          "[cover] YouTube API HTTP 오류:",
+          {
+            query: searchQuery,
+            status: response.status,
+            statusText: response.statusText,
+            detail: errorDetail,
+          }
+        );
+
+        if (response.status === 403) {
+          console.error(
+            "[cover] YouTube API 403: API 키, YouTube Data API 활성화 여부, 할당량 및 키 제한을 확인해야 합니다."
+          );
+          break;
+        }
+
+        continue;
+      }
+
+      let data: any;
+
+      try {
+        data = await response.json();
+      } catch (error) {
+        apiErrorOccurred = true;
+
+        console.error(
+          "[cover] YouTube JSON 파싱 실패:",
+          searchQuery,
+          error
+        );
+
+        continue;
+      }
+
+      const items = Array.isArray(data?.items)
+        ? data.items
+        : [];
+
       console.log(
-        "YouTube API 사용량 제한"
+        "[cover] YouTube 응답 정보:",
+        {
+          query: searchQuery,
+          httpStatus: response.status,
+          regionCode: data?.regionCode,
+          totalResults: data?.pageInfo?.totalResults,
+          resultsPerPage: data?.pageInfo?.resultsPerPage,
+          itemCount: items.length,
+          error: data?.error || null,
+        }
       );
 
-      return {
-        limited: true,
-      };
+      for (const item of items) {
+        const videoId = item?.id?.videoId;
+
+        if (!videoId || seenIds.has(videoId)) {
+          continue;
+        }
+
+        seenIds.add(videoId);
+        allItems.push(item);
+      }
+
+      // 후보가 충분히 모이면 검색 종료
+      if (allItems.length >= 20) break;
     }
 
-    if (
-      !response.ok
-    ) {
-      console.log(
-        "YouTube 검색 실패:",
-        response.status
+    console.log(
+      "[cover] YouTube 전체 검색 결과:",
+      {
+        count: allItems.length,
+        apiErrorOccurred,
+      }
+    );
+
+    if (allItems.length === 0) {
+      console.error(
+        "[cover] YouTube 검색 결과가 없습니다.",
+        apiErrorOccurred
+          ? "API 요청 또는 응답 오류 로그를 확인하세요."
+          : "API는 정상 응답했지만 검색 결과가 0개입니다."
       );
 
       return null;
     }
 
-    const data =
-      await response.json();
+    const badWords = [
+      "reaction",
+      "리액션",
+      "cover",
+      "커버",
+      "karaoke",
+      "노래방",
+      "fancam",
+      "직캠",
+      "shorts",
+      "playlist",
+      "플레이리스트",
+      "tutorial",
+      "강좌",
+      "가사",
+      "lyrics",
+      "instrumental",
+      "inst",
+      "mr",
+      "반주",
+    ];
 
-    const items =
-      Array.isArray(
-        data.items
-      )
-        ? data.items
-        : [];
+    const candidates = allItems
+      .map((item: any) => {
+        const videoTitle =
+          item?.snippet?.title || "";
 
-    const titleNorm =
-      normalizeCompact(title);
+        const channel =
+          item?.snippet?.channelTitle || "";
 
-    const artistNorm =
-      normalizeCompact(artist);
-
-    const candidates =
-      items
-        .map((item: any) => {
-          const videoTitle =
-            item?.snippet
-              ?.title || "";
-
-          const channel =
-            item?.snippet
-              ?.channelTitle || "";
-
-          const text =
-            normalizeCompact(
-              `${videoTitle} ${channel}`
-            );
-
-          let score = 0;
-
-          if (
-            text.includes(
-              titleNorm
-            )
-          ) {
-            score += 10;
-          }
-
-          if (
-            text.includes(
-              artistNorm
-            )
-          ) {
-            score += 8;
-          }
-
-          const badWords = [
-            "reaction",
-            "리액션",
-            "cover",
-            "커버",
-            "karaoke",
-            "노래방",
-            "fancam",
-            "직캠",
-            "live",
-            "라이브",
-            "shorts",
-            "short",
-          ];
-
-          for (const word of badWords) {
-            if (
-              text.includes(
-                normalizeCompact(
-                  word
-                )
-              )
-            ) {
-              score -= 6;
-            }
-          }
-
-          return {
-            item,
-            score,
-          };
-        })
-        .sort(
-          (a: any, b: any) =>
-            b.score -
-            a.score
+        const titleScore = titleMatchScore(
+          videoTitle,
+          title
         );
 
-    const best =
-      candidates[0];
+        const artistTitleScore = artistCoverage(
+          artist,
+          videoTitle
+        );
+
+        const artistChannelScore = artistCoverage(
+          artist,
+          channel
+        );
+
+        let score =
+          titleScore * 0.55 +
+          artistTitleScore * 0.35 +
+          artistChannelScore * 0.1;
+
+        const combined = normalize(
+          `${videoTitle} ${channel}`
+        );
+
+        const blocked = badWords.some((word) =>
+          combined.includes(normalize(word))
+        );
+
+        const official =
+          combined.includes("official") ||
+          combined.includes("공식") ||
+          combined.includes("m v") ||
+          combined.includes("mv");
+
+        if (official) score += 0.15;
+        if (blocked) score -= 0.5;
+
+        return {
+          item,
+          videoTitle,
+          channel,
+          score,
+          titleScore,
+          artistTitleScore,
+          artistChannelScore,
+          blocked,
+          official,
+        };
+      })
+      .sort(
+        (a: any, b: any) => b.score - a.score
+      );
+
+    console.log(
+      "[cover] YouTube 후보:",
+      candidates.slice(0, 10).map(
+        (candidate: any) => ({
+          title: candidate.videoTitle,
+          channel: candidate.channel,
+          score: Number(candidate.score.toFixed(3)),
+          titleScore: Number(
+            candidate.titleScore.toFixed(3)
+          ),
+          artistTitleScore: Number(
+            candidate.artistTitleScore.toFixed(3)
+          ),
+          artistChannelScore: Number(
+            candidate.artistChannelScore.toFixed(3)
+          ),
+          blocked: candidate.blocked,
+          official: candidate.official,
+        })
+      )
+    );
+
+    const best = candidates.find(
+      (candidate: any) =>
+        !candidate.blocked &&
+        candidate.titleScore >= 0.7 &&
+        Math.max(
+          candidate.artistTitleScore,
+          candidate.artistChannelScore
+        ) >= 0.5 &&
+        candidate.score >= 0.65
+    );
 
     if (!best) {
+      console.log(
+        "[cover] YouTube 일치 결과 없음"
+      );
       return null;
     }
 
     const thumbnails =
-      best.item?.snippet
-        ?.thumbnails;
+      best.item?.snippet?.thumbnails;
 
-    const thumbnail =
+    const imageUrl =
       thumbnails?.maxres?.url ||
       thumbnails?.standard?.url ||
       thumbnails?.high?.url ||
       thumbnails?.medium?.url ||
       thumbnails?.default?.url;
 
-    if (!thumbnail) {
+    if (!imageUrl) {
+      console.log(
+        "[cover] YouTube 선택 영상에 썸네일 없음"
+      );
       return null;
     }
 
     console.log(
-      "YouTube 커버 발견:",
-      thumbnail
+      "[cover] YouTube 선택:",
+      best.videoTitle,
+      best.channel,
+      best.score
     );
 
     return {
-      url: thumbnail,
+      url: imageUrl,
       source: "youtube",
     };
   } catch (error) {
-    console.log(
-      "YouTube 검색 오류:",
-      error
-    );
-
+    console.error("[cover] YouTube 검색 오류:", error);
     return null;
   }
 }
 
-/* =========================================================
+/* =====================================================
    POST
-========================================================= */
+===================================================== */
 
-export async function POST(
-  request: Request
-) {
+export async function POST(request: Request) {
   try {
-    /* 관리자 확인 */
-
     if (!isAdmin()) {
       return NextResponse.json(
         {
           status: "unauthorized",
-          message:
-            "관리자 권한이 필요합니다.",
+          message: "관리자 권한이 필요합니다.",
         },
-        {
-          status: 401,
-        }
+        { status: 401 }
       );
     }
 
-    const body =
-      await request.json();
-
-    const songId =
-      Number(body?.songId);
+    const body = await request.json();
+    const songId = Number(body?.songId);
 
     if (
-      !songId ||
-      Number.isNaN(songId)
+      !Number.isInteger(songId) ||
+      songId <= 0
     ) {
       return NextResponse.json(
         {
           status: "error",
-          message:
-            "songId가 필요합니다.",
+          message: "올바른 songId가 필요합니다.",
         },
-        {
-          status: 400,
-        }
+        { status: 400 }
       );
     }
-
-    /* 노래 조회 */
 
     const {
       data: song,
       error: songError,
-    } =
+    } = await supabaseAdmin
+      .from("songs")
+      .select("id,title,artist,cover_url")
+      .eq("id", songId)
+      .single();
+
+    if (songError || !song) {
+      return NextResponse.json(
+        {
+          status: "error",
+          message: "노래를 찾을 수 없습니다.",
+        },
+        { status: 404 }
+      );
+    }
+
+    if (song.cover_url) {
+      return NextResponse.json({
+        status: "already_exists",
+        coverUrl: song.cover_url,
+      });
+    }
+
+    console.log(
+      "[cover] 검색 시작:",
+      song.title,
+      song.artist
+    );
+
+    // 1순위: Bugs
+    let result = await searchBugs(
+      song.title,
+      song.artist
+    );
+
+    // 2순위: Bugs 실패 시 YouTube
+    if (!result) {
+      result = await searchYouTube(
+        song.title,
+        song.artist
+      );
+    }
+
+    if (!result) {
+      return NextResponse.json({
+        status: "not_found",
+        message:
+          "Bugs와 YouTube에서 표지를 찾지 못했습니다.",
+      });
+    }
+
+    const { error: updateError } =
       await supabaseAdmin
         .from("songs")
-        .select(
-          "id,title,artist,cover_url"
-        )
-        .eq(
-          "id",
-          songId
-        )
-        .single();
+        .update({
+          cover_url: result.url,
+        })
+        .eq("id", songId);
 
-    if (
-      songError ||
-      !song
-    ) {
-      console.log(
-        "노래 조회 실패:",
-        songError
+    if (updateError) {
+      console.error(
+        "[cover] DB 저장 실패:",
+        updateError
       );
 
       return NextResponse.json(
         {
           status: "error",
-          message:
-            "노래를 찾을 수 없습니다.",
+          message: "커버 저장에 실패했습니다.",
         },
-        {
-          status: 404,
-        }
+        { status: 500 }
       );
-    }
-
-    /* 이미 커버가 있으면 건너뜀 */
-
-    if (song.cover_url) {
-      return NextResponse.json({
-        status: "already_exists",
-        coverUrl:
-          song.cover_url,
-      });
     }
 
     console.log(
-      "커버 검색 시작:",
+      `[cover] 저장 완료 (${result.source}):`,
       song.title,
-      "/",
-      song.artist
+      result.url
     );
-
-    /* =====================================================
-       1. Bugs
-    ===================================================== */
-
-    const bugsResult =
-      await searchBugs(
-        song.title,
-        song.artist
-      );
-
-    if (
-      bugsResult?.url
-    ) {
-      const {
-        error: updateError,
-      } =
-        await supabaseAdmin
-          .from("songs")
-          .update({
-            cover_url:
-              bugsResult.url,
-          })
-          .eq(
-            "id",
-            songId
-          );
-
-      if (
-        updateError
-      ) {
-        console.log(
-          "Bugs 커버 DB 저장 실패:",
-          updateError
-        );
-
-        return NextResponse.json(
-          {
-            status: "error",
-            message:
-              "커버는 찾았지만 DB 저장에 실패했습니다.",
-          },
-          {
-            status: 500,
-          }
-        );
-      }
-
-      console.log(
-        "Bugs 커버 저장 완료:",
-        song.title
-      );
-
-      return NextResponse.json({
-        status: "updated",
-        coverUrl:
-          bugsResult.url,
-        source: "bugs",
-      });
-    }
-
-    console.log(
-      "Bugs 커버를 찾지 못함:",
-      song.id,
-      song.title,
-      song.artist
-    );
-
-    /* =====================================================
-       2. YouTube
-    ===================================================== */
-
-    const youtubeResult =
-      await searchYouTube(
-        song.title,
-        song.artist
-      );
-
-    if (
-      youtubeResult?.limited
-    ) {
-      return NextResponse.json({
-        status:
-          "youtube_limited",
-        message:
-          "YouTube API 사용량 제한이 발생했습니다.",
-      });
-    }
-
-    if (
-      youtubeResult?.url
-    ) {
-      const {
-        error: updateError,
-      } =
-        await supabaseAdmin
-          .from("songs")
-          .update({
-            cover_url:
-              youtubeResult.url,
-          })
-          .eq(
-            "id",
-            songId
-          );
-
-      if (
-        updateError
-      ) {
-        console.log(
-          "YouTube 커버 DB 저장 실패:",
-          updateError
-        );
-
-        return NextResponse.json(
-          {
-            status: "error",
-            message:
-              "커버는 찾았지만 DB 저장에 실패했습니다.",
-          },
-          {
-            status: 500,
-          }
-        );
-      }
-
-      console.log(
-        "YouTube 커버 저장 완료:",
-        song.title
-      );
-
-      return NextResponse.json({
-        status: "updated",
-        coverUrl:
-          youtubeResult.url,
-        source: "youtube",
-      });
-    }
-
-    /* =====================================================
-       못 찾음
-    ===================================================== */
 
     return NextResponse.json({
-      status: "not_found",
-      message:
-        "Bugs와 YouTube에서 커버를 찾지 못했습니다.",
+      status: "updated",
+      coverUrl: result.url,
+      source: result.source,
     });
   } catch (error) {
-    console.error(
-      "커버 API 전체 오류:",
-      error
-    );
+    console.error("[cover] API 오류:", error);
 
     return NextResponse.json(
       {
@@ -1236,11 +1023,9 @@ export async function POST(
         message:
           error instanceof Error
             ? error.message
-            : "커버 검색 중 서버 오류가 발생했습니다.",
+            : "커버 검색 중 오류가 발생했습니다.",
       },
-      {
-        status: 500,
-      }
+      { status: 500 }
     );
   }
 }
