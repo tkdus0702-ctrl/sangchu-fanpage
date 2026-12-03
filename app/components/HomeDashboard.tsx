@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import LatestNotices from "./LatestNotices";
 import { useEffect, useState } from "react";
 
 type Live = { status: "live" | "offline" | "unknown"; title: string | null };
@@ -51,6 +52,15 @@ export default function HomeDashboard() {
   const year = today ? Number(today.slice(0, 4)) : 0;
   const birthday = today ? `${year + (today.slice(5) > "02-16" ? 1 : 0)}-02-16` : "";
   const remaining = today ? dayNumber(birthday) - dayNumber(today) : null;
+  const milestone = elapsed !== null && elapsed > 0 ? Math.ceil(elapsed / 100) * 100 : null;
+  const milestoneDate = milestone === null ? "" : new Date((dayNumber("2024-12-28") + milestone - 1) * day).toISOString().slice(0, 10);
+  const anniversaryYear = today ? Math.max(2025, year + (today.slice(5) > "12-28" ? 1 : 0)) : 0;
+  const anniversaryDate = today ? `${anniversaryYear}-12-28` : "";
+  const occasions = today && milestone !== null ? [
+    { title: `데뷔 ${milestone.toLocaleString("ko-KR")}일`, date: milestoneDate },
+    { title: `데뷔 ${anniversaryYear - 2024}주년`, date: anniversaryDate },
+    { title: "상츄 생일", date: birthday },
+  ].sort((a, b) => a.date.localeCompare(b.date)) : [];
   const status = live?.status === "live" ? "방송 중" : live?.status === "offline" ? "오프라인" : live ? "확인 불가" : "확인 중…";
   const schedules = summary?.schedules?.filter(s => !today || s.stream_date >= today).slice(0, 5);
   return (
@@ -64,6 +74,21 @@ export default function HomeDashboard() {
         <div className={card}><p className="text-xs font-bold tracking-widest text-[#526344]">DEBUT</p><p className="mt-3 text-2xl font-black tabular-nums text-[#416b36]">{elapsed === null ? "—" : `${elapsed.toLocaleString("ko-KR")}일째`}</p><p className="mt-2 text-sm">2024.12.28 · 첫날 포함</p></div>
         <div className={card}><p className="text-xs font-bold tracking-widest text-[#526344]">BIRTHDAY</p><p className="mt-3 text-2xl font-black tabular-nums text-[#416b36]">{remaining === null ? "—" : remaining === 0 ? "D-DAY" : `D-${remaining}`}</p><p className="mt-2 text-sm">2월 16일 · 생일</p></div>
       </div>
+      <section className={card}>
+        <h2 className="text-xl font-black text-[#416b36]">다가오는 기념일</h2>
+        <p className="mt-1 text-xs text-[#526344]">한국 시간 기준 · 데뷔 당일을 1일째로 계산</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {occasions.map(event => {
+            const days = dayNumber(event.date) - dayNumber(today);
+            return <div key={event.title} className="rounded-xl border border-[#dce6bd] bg-[#f7f9e9] p-4">
+              <p className="text-sm font-bold text-[#416b36]">{event.title}</p>
+              <p className="mt-2 text-2xl font-black tabular-nums text-[#416b36]">{days === 0 ? "D-DAY" : `D-${days}`}</p>
+              <p className="mt-1 text-xs text-[#526344]">{event.date.replace(/-/g, ".")}</p>
+            </div>;
+          })}
+          {!occasions.length && <p className="text-sm text-[#526344]">기념일을 계산하는 중…</p>}
+        </div>
+      </section>
       <div className="grid gap-4 md:grid-cols-2">
         <section className={card}>
           <div className="flex items-center justify-between gap-3"><h2 className="text-xl font-black text-[#416b36]">방송 일정</h2><Link href="/schedule" className="text-sm font-bold">전체 일정 →</Link></div>
@@ -80,6 +105,7 @@ export default function HomeDashboard() {
           </div>
         </section>
       </div>
+      <LatestNotices />
     </section>
   );
 }

@@ -112,7 +112,7 @@ function SectionHeading({
   description?: string;
 }) {
   return (
-    <div className="mb-8">
+    <div className="mb-4">
       <p className="mb-2 text-xs font-black tracking-[0.25em] text-[#91ad55]">
         {eyebrow}
       </p>
@@ -120,7 +120,7 @@ function SectionHeading({
         {title}
       </h2>
       {description && (
-        <p className="mt-2 text-sm leading-7 text-[#82916e]">
+        <p className="mt-1 text-sm leading-6 text-[#61754f]">
           {description}
         </p>
       )}
@@ -131,14 +131,22 @@ function SectionHeading({
 const pageSections = [
   { id: "profile", label: "프로필" },
   { id: "tmi", label: "특징 & TMI" },
-  { id: "chat-rules", label: "채팅 규칙" },
-  { id: "promises", label: "시청자와의 약속" },
-  { id: "goals", label: "방송 목표" },
+  { id: "signatures", label: "시그니처" },
+  { id: "broadcast-guide", label: "방송 안내" },
   { id: "iris", label: "이리스" },
 ];
 
 export default function ProfilePage() {
   const [activeSection, setActiveSection] = useState("profile");
+  const [guideTab, setGuideTab] = useState<"chat-rules" | "promises" | "goals">("chat-rules");
+  const [signature, setSignature] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (signature === null) return;
+    const dialog = document.getElementById("signature-preview") as HTMLDialogElement | null;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => { if (dialog?.open) dialog.close(); };
+  }, [signature]);
 
   useEffect(() => {
     const sectionElements = pageSections
@@ -170,9 +178,10 @@ export default function ProfilePage() {
   }, []);
 
   return (
-    <div className="min-h-screen bg-[#f7f9e9]">
+    <div className="bg-[#f7f9e9]">
+      <div className="mx-auto grid max-w-[1440px] items-start gap-4 px-4 py-4 lg:grid-cols-[190px_minmax(0,1fr)] lg:gap-6 lg:px-6">
       {/* 왼쪽 고정 목차 */}
-      <aside className="fixed left-5 top-[38%] z-50 hidden w-48 -translate-y-1/2 lg:block">
+      <aside className="sticky top-24 hidden w-full self-start lg:block">
         <div className="rounded-2xl border border-[#e2e9ce] bg-[#fbfcef]/95 p-3 shadow-[0_8px_30px_rgba(93,125,53,0.10)] backdrop-blur">
           <p className="mb-3 px-3 pt-2 text-[10px] font-black tracking-[0.22em] text-[#9aaa7d]">
             PAGE INDEX
@@ -212,21 +221,27 @@ export default function ProfilePage() {
         </div>
       </aside>
 
+      {/* 모바일 목차 */}
+      <nav aria-label="모바일 페이지 목차" className="flex flex-wrap gap-2 lg:hidden">
+        {pageSections.map(section => (
+          <a key={section.id} href={`#${section.id}`} className="rounded-lg border border-[#dce6bd] bg-white px-3 py-2 text-xs font-bold text-[#416b36]">{section.label}</a>
+        ))}
+      </nav>
       {/* 본문 영역 */}
-      <div className="lg:pl-56">
+      <div className="min-w-0">
         {/* 프로필 소개 */}
         <section
           id="profile"
-          className="scroll-mt-24 mx-auto max-w-6xl px-6 pb-20 pt-16 sm:pt-24"
+          className="scroll-mt-24 mx-auto max-w-[1280px] px-2 pb-6 pt-3 sm:px-5 sm:pb-8 sm:pt-6"
         >
-          <div className="mb-10 flex items-center gap-3">
+          <div className="mb-5 flex items-center gap-3">
             <span className="h-1 w-10 rounded-full bg-[#a8cb68]" />
             <p className="text-xs font-bold tracking-[0.25em] text-[#82916e]">
               YOUSANGCHU PROFILE
             </p>
           </div>
 
-          <div className="grid gap-8 md:grid-cols-[300px_1fr] md:gap-12">
+          <div className="grid gap-5 md:grid-cols-[240px_minmax(0,1fr)] md:gap-7">
             <div className="relative">
               <div className="relative aspect-[4/5] overflow-hidden rounded-[2rem] border-4 border-white bg-[#e5edca] shadow-[0_12px_40px_rgba(93,125,53,0.10)]">
                 <Image
@@ -234,7 +249,7 @@ export default function ProfilePage() {
                   alt="유상츄 프로필 사진"
                   fill
                   priority
-                  sizes="(max-width: 768px) 100vw, 300px"
+                  sizes="(max-width: 768px) 100vw, 240px"
                   className="object-cover"
                 />
               </div>
@@ -253,13 +268,13 @@ export default function ProfilePage() {
                 유상츄<span className="text-[#a8cb68]">.</span>
               </h1>
 
-              <p className="mt-5 max-w-2xl text-sm leading-8 text-[#71835d] sm:text-base">
+              <p className="mt-3 max-w-2xl text-sm leading-6 text-[#71835d] sm:text-base">
                 허당미 넘치는 버츄얼 스트리머 유상츄.
                 <br />
                 SOOP에서 다양한 방송과 컨텐츠로 모종이들과 함께하고 있습니다.
               </p>
 
-              <div className="mt-6 flex flex-wrap items-center gap-3">
+              <div className="mt-4 flex flex-wrap items-center gap-3">
                 {/* 크루 소속 */}
                 <div className="inline-flex items-center gap-3 rounded-full border border-[#dce6bd] bg-white/70 px-4 py-2">
                   <span className="h-2.5 w-2.5 rounded-full bg-[#a8cb68]" />
@@ -351,7 +366,7 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <div className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-3">
                 {profileInfo.map((item) => (
                   <div
                     key={item.label}
@@ -375,55 +390,39 @@ export default function ProfilePage() {
           id="tmi"
           className="scroll-mt-24 border-y border-[#e3e9d0] bg-white/50"
         >
-          <div className="mx-auto max-w-6xl px-6 py-20">
+          <div className="mx-auto max-w-[1280px] px-3 py-6 sm:px-5 sm:py-8">
             <SectionHeading
               eyebrow="ABOUT SANGCHU"
               title="특징 & TMI"
               description="모종이들이 알아두면 재미있는 유상츄의 이야기."
             />
 
-            <div className="grid gap-4 md:grid-cols-2">
+            <div className="grid gap-3 md:grid-cols-2">
               {tmiItems.map((item, index) => (
                 <article
                   key={item.title}
-                  className={`rounded-3xl border border-[#e4eacd] p-6 sm:p-7 ${
+                  className={`rounded-2xl border border-[#e4eacd] p-4 ${
                     index % 2 === 0 ? "bg-[#f7f9e9]" : "bg-[#f5f0c9]"
-                  } md:col-span-2`}
+                  } ${index === 0 ? "md:col-span-2" : ""}`}
                 >
-                  <div className="flex items-start gap-4">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white text-sm font-black text-[#8ba65d]">
-                      0{index + 1}
-                    </span>
-
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-lg font-black text-[#496b3b]">
-                        {item.title}
-                      </h3>
-
-                     {index === 0 ? (
-  <div className="mt-3 flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-8">
-    <div className="min-w-0 flex-1">
-      <p className="whitespace-pre-line text-sm leading-7 text-[#71835d]">
-        {item.description}
-      </p>
-    </div>
-
-    <div className="w-full sm:w-[300px] sm:shrink-0">
-      <Image
-        src="/mojongfan.jpg"
-        alt="모종이"
-        width={500}
-        height={300}
-        className="h-auto w-full rounded-2xl object-cover"
-      />
-    </div>
-  </div>
-) : (
-  <p className="mt-4 whitespace-pre-line text-sm leading-8 text-[#71835d]">
-    {item.description}
-  </p>
-)}
+                  <div className={`flex gap-3 ${index === 0 ? "flex-col sm:flex-row sm:items-center" : "items-start"}`}>
+                    <div className="flex min-w-0 flex-1 items-start gap-3">
+                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-xs font-black text-[#648047]">
+                        {String(index + 1).padStart(2, "0")}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="text-base font-black text-[#496b3b]">{item.title}</h3>
+                        <div className="mt-2 space-y-2 text-sm leading-6 text-[#526844]">
+                          {item.description.split("\n\n").map((paragraph, i) => (
+                            <p key={i} className="whitespace-pre-line">{paragraph}</p>
+                          ))}
+                        </div>
+                      </div>
                     </div>
+                    {index === 0 && (
+                      <Image src="/mojongfan.jpg" alt="모종이" width={500} height={300}
+                        className="h-auto w-full max-w-[240px] self-center rounded-xl object-contain sm:shrink-0" />
+                    )}
                   </div>
                 </article>
               ))}
@@ -431,11 +430,53 @@ export default function ProfilePage() {
           </div>
         </section>
 
-        {/* 채팅 규칙 */}
-        <section
-          id="chat-rules"
-          className="scroll-mt-24 mx-auto max-w-6xl px-6 py-20"
-        >
+        {/* 시그니처 */}
+        <section id="signatures" className="scroll-mt-24 mx-auto max-w-[1280px] px-3 py-6 sm:px-5 sm:py-8">
+          <SectionHeading eyebrow="SIGNATURE" title="시그니처 풍" />
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
+            {[147, 700, 1447, 2847, 5947, 12447].map((amount) => (
+              <button type="button" key={amount} onClick={() => setSignature(amount)}
+                aria-label={`별풍선 ${amount}개 시그니처 확대`}
+                className="group overflow-hidden rounded-xl border border-[#dce6bd] bg-white text-left hover:shadow-md focus-visible:outline-2 focus-visible:outline-[#416b36]">
+                <img src={`/sangchu_sig/${amount}.png`} alt={`유상츄 시그니처 별풍선 ${amount}개`} loading="lazy" className="aspect-video w-full object-contain" />
+                <span className="flex items-center justify-between border-t border-[#dce6bd] px-3 py-2 text-xs font-bold text-[#416b36]">
+                  <span>별풍선 {amount.toLocaleString("ko-KR")}개</span><span aria-hidden="true">↗</span>
+                </span>
+              </button>
+            ))}
+          </div>
+          <dialog id="signature-preview" onCancel={() => setSignature(null)} onClose={() => setSignature(null)}
+            onClick={(event) => { if (event.target === event.currentTarget) setSignature(null); }}
+            className="m-auto max-h-[90dvh] w-[min(92vw,850px)] max-w-none rounded-2xl border border-[#dce6bd] bg-white p-4 text-[#416b36] shadow-xl backdrop:bg-black/65">
+            {signature !== null && (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <h3 className="font-bold">별풍선 {signature.toLocaleString("ko-KR")}개</h3>
+                  <button type="button" onClick={() => setSignature(null)} className="rounded-lg bg-[#e8efcf] px-3 py-2 text-sm font-bold">닫기 ×</button>
+                </div>
+                <img src={`/sangchu_sig/${signature}.png`} alt={`별풍선 ${signature}개 시그니처`} className="mx-auto max-h-[70dvh] w-full object-contain" />
+              </div>
+            )}
+          </dialog>
+        </section>
+
+        {/* 방송 안내 */}
+        <section id="broadcast-guide" className="scroll-mt-24 mx-auto max-w-[1280px] px-3 py-6 sm:px-5 sm:py-8">
+          <SectionHeading eyebrow="BROADCAST GUIDE" title="상츄의 방송 안내" />
+          <div className="mb-4 grid grid-cols-3 gap-2 rounded-xl border border-[#dce6bd] bg-[#e8efcf] p-1.5" aria-label="방송 안내 선택">
+            {([
+              ["chat-rules", "채팅 규칙 (10)"],
+              ["promises", "시청자와의 약속 (5)"],
+              ["goals", "방송 목표 (10)"],
+            ] as const).map(([id, label]) => (
+              <button type="button" key={id} aria-pressed={guideTab === id} onClick={() => setGuideTab(id)}
+                className={`rounded-lg px-2 py-2.5 text-xs font-bold sm:text-sm ${guideTab === id ? "bg-white text-[#416b36] shadow-sm ring-1 ring-[#a8cb68]" : "text-[#526844] hover:bg-white/60"}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+          {guideTab === "chat-rules" && (
+            <div id="chat-rules">
           <SectionHeading
             eyebrow="CHAT RULES · UPDATED 2026.10.01"
             title="채팅 규칙"
@@ -446,16 +487,16 @@ export default function ProfilePage() {
             {chatRules.map((rule, index) => (
               <article
                 key={rule.title}
-                className="flex gap-4 rounded-2xl border border-[#e2e9ce] bg-white/70 p-5 transition hover:-translate-y-1 hover:shadow-md"
+                className="flex gap-3 rounded-xl border border-[#e2e9ce] bg-white/70 p-3 transition hover:-translate-y-1 hover:shadow-md"
               >
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#e7efcf] text-sm font-black text-[#648047]">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl bg-[#e7efcf] text-sm font-black text-[#648047]">
                   {String(index + 1).padStart(2, "0")}
                 </span>
                 <div>
                   <h3 className="font-bold leading-6 text-[#496b3b]">
                     {rule.title}
                   </h3>
-                  <p className="mt-2 whitespace-pre-line text-sm leading-7 text-[#82916e]">
+                  <p className="mt-1 whitespace-pre-line text-sm leading-6 text-[#526844]">
                     {rule.description}
                   </p>
                 </div>
@@ -463,7 +504,7 @@ export default function ProfilePage() {
             ))}
           </div>
 
-          <div className="mt-6 rounded-2xl bg-[#f5edb9] p-6 text-center">
+          <div className="mt-3 rounded-xl bg-[#f5edb9] p-3 text-center">
             <p className="font-bold text-[#796e39]">
               규칙 미준수 시 블랙이 될 수 있습니다.
             </p>
@@ -471,11 +512,10 @@ export default function ProfilePage() {
               시청자와 스트리머의 관계를 위해 꼭 지켜주세요..!
             </p>
           </div>
-        </section>
-
-        {/* 시청자와의 약속 */}
-        <section id="promises" className="scroll-mt-24 bg-[#e8efcf]">
-          <div className="mx-auto max-w-6xl px-6 py-20">
+            </div>
+          )}
+          {guideTab === "promises" && (
+            <div id="promises" className="rounded-xl bg-[#e8efcf] p-4">
             <SectionHeading
               eyebrow="PROMISE"
               title="시청자와의 약속"
@@ -486,7 +526,7 @@ export default function ProfilePage() {
               {promises.map((promise, index) => (
                 <div
                   key={promise}
-                  className="flex items-center gap-4 rounded-2xl border border-white/70 bg-white/65 p-5"
+                  className="flex items-center gap-3 rounded-xl border border-white/70 bg-white/65 p-3"
                 >
                   <span className="text-xl font-black text-[#a8cb68]">
                     0{index + 1}
@@ -497,24 +537,20 @@ export default function ProfilePage() {
                 </div>
               ))}
             </div>
-          </div>
-        </section>
-
-        {/* 방송 목표 */}
-        <section
-          id="goals"
-          className="scroll-mt-24 mx-auto max-w-6xl px-6 py-20"
-        >
+            </div>
+          )}
+          {guideTab === "goals" && (
+            <div id="goals">
           <SectionHeading
             eyebrow="GOALS · UPDATED 2025.12.28"
             title="방송 목표"
             description="유상츄가 모종이들과 함께 이루고 싶은 목표들."
           />
 
-          <div className="rounded-3xl border border-[#e2e9ce] bg-white/70 p-6 sm:p-9">
+          <div className="rounded-3xl border border-[#e2e9ce] bg-white/70 p-4">
             <div className="grid gap-3 sm:grid-cols-2">
               {goals.map((goal, index) => (
-                <div key={goal} className="flex items-center gap-3 py-2">
+                <div key={goal} className="flex items-center gap-3 py-1">
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#e7efcf] text-xs font-black text-[#78964f]">
                     {index + 1}
                   </span>
@@ -525,12 +561,14 @@ export default function ProfilePage() {
               ))}
             </div>
           </div>
+            </div>
+          )}
         </section>
 
         {/* 이리스 이야기 */}
         <section
           id="iris"
-          className="scroll-mt-24 mx-auto max-w-6xl px-6 py-20"
+          className="scroll-mt-24 mx-auto max-w-[1280px] px-3 py-6 sm:px-5 sm:py-8"
         >
           <SectionHeading
             eyebrow="ABOUT IRIS"
@@ -539,8 +577,9 @@ export default function ProfilePage() {
           />
 
           {/* 이리스 소개 */}
-          <div className="mb-8 rounded-3xl border border-[#E5CCDD] bg-[#E5CCDD]/25 p-6 sm:p-9">
-            <div className="mb-3 text-xs font-black tracking-[0.2em] text-[#A77F9B]">
+          <div className="mb-3 grid items-center gap-3 rounded-2xl border border-[#E5CCDD] bg-[#E5CCDD]/25 p-4 sm:grid-cols-[1fr_46%]">
+            <div>
+            <div className="mb-2 text-xs font-black tracking-[0.2em] text-[#A77F9B]">
               INTRODUCTION
             </div>
             <h3 className="mb-3 text-2xl font-black text-[#76566E]">
@@ -550,7 +589,8 @@ export default function ProfilePage() {
               무지개처럼 다양한 색을 가진 버튜버 커버팀
             </p>
 
-            <div className="mt-7 overflow-hidden rounded-2xl">
+            </div>
+            <div className="overflow-hidden rounded-xl">
               <img
                 src="/IRIS.png"
                 alt="이리스"
@@ -559,12 +599,12 @@ export default function ProfilePage() {
             </div>
           </div>
 
-          <a href="https://iris-fanpage.vercel.app/" target="_blank" rel="noopener noreferrer" className="mb-8 flex items-center justify-between rounded-2xl border border-[#E5CCDD] bg-white p-6 font-bold text-[#76566E] hover:bg-[#F9F1F6]">
+          <a href="https://iris-fanpage.vercel.app/" target="_blank" rel="noopener noreferrer" className="mb-3 flex items-center justify-between rounded-xl border border-[#E5CCDD] bg-white p-4 font-bold text-[#76566E] hover:bg-[#F9F1F6]">
             <span>IRIS 팬페이지 · 멤버 소개 및 커버곡</span><span aria-hidden="true">↗</span>
           </a>
 
           {/* 스페셜 땡스 */}
-          <div className="rounded-3xl border border-[#E5CCDD] bg-[#E5CCDD]/25 p-6 sm:p-9">
+          <div className="rounded-2xl border border-[#E5CCDD] bg-[#E5CCDD]/25 p-4">
             <div className="mb-3 text-xs font-black tracking-[0.2em] text-[#A77F9B]">
               SPECIAL THANKS
             </div>
@@ -572,7 +612,7 @@ export default function ProfilePage() {
               스페셜 땡스
             </h3>
 
-            <div className="space-y-3 text-sm leading-7 text-[#806A7B]">
+            <div className="space-y-2 text-sm leading-6 text-[#806A7B]">
               <p>
                 이리스 멤버들의 방송에서 500개 이상 후원하신 후
                 <strong className="text-[#76566E]">
@@ -605,7 +645,7 @@ export default function ProfilePage() {
         </section>
 
         {/* 푸터 */}
-        <footer className="border-t border-[#e1e8ca] bg-[#f1f4df] px-6 py-10 text-center">
+        <footer className="border-t border-[#e1e8ca] bg-[#f1f4df] px-4 py-5 text-center">
           <p className="text-sm font-black tracking-[0.2em] text-[#648047]">
             MADE WITH ♡ FOR SANGCHU
           </p>
@@ -613,6 +653,7 @@ export default function ProfilePage() {
             유상츄 팬페이지 · YOUSANGCHU
           </p>
         </footer>
+      </div>
       </div>
     </div>
   );

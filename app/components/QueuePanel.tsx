@@ -49,7 +49,7 @@ export default function QueuePanel({ songs, isAdmin }: Props) {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [showCompleted, setShowCompleted] = useState(false);
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(true);
 
   const [requests, setRequests] = useState<SongRequest[]>([]);
   const [requestsLoading, setRequestsLoading] = useState(true);
@@ -98,8 +98,10 @@ export default function QueuePanel({ songs, isAdmin }: Props) {
     void refreshRequests();
     if (!isAdmin) return;
 
-    const timer = window.setInterval(() => void refreshRequests(), 10000);
-    return () => window.clearInterval(timer);
+    const refreshIfVisible = () => { if (!document.hidden) void refreshRequests(); };
+    const timer = window.setInterval(refreshIfVisible, 10000);
+    document.addEventListener("visibilitychange", refreshIfVisible);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", refreshIfVisible); };
   }, [refreshRequests, isAdmin]);
 
   const processRequest = async (
@@ -192,12 +194,13 @@ useEffect(() => {
   window.addEventListener("queue-refresh", handleQueueRefresh);
 
   // 다른 브라우저나 방문자의 변경사항도 자동으로 반영
-  const intervalId = window.setInterval(() => {
-    refreshQueue();
-  }, 5000);
+  const refreshIfVisible = () => { if (!document.hidden) void refreshQueue(); };
+  const intervalId = window.setInterval(refreshIfVisible, 5000);
+  document.addEventListener("visibilitychange", refreshIfVisible);
 
   return () => {
     window.removeEventListener("queue-refresh", handleQueueRefresh);
+    document.removeEventListener("visibilitychange", refreshIfVisible);
     window.clearInterval(intervalId);
   };
 }, [refreshQueue]);
@@ -563,7 +566,7 @@ return (
           <path d="M8 6h13M8 12h13M8 18h13" />
           <path d="M3 6h.01M3 12h.01M3 18h.01" />
         </svg>
-        <span className="text-[9px] font-extrabold tracking-wider">QUEUE</span>
+        <span className="text-[9px] font-extrabold tracking-wider">QUEUE · {activeQueue.length}</span>
       </button>
     ) : (
       <>

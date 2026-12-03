@@ -6,5 +6,5 @@ export async function GET() {
 
   return NextResponse.json({
     success: admin,
-  });
+  }, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie" } });
 }

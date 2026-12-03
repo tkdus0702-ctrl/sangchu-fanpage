@@ -900,7 +900,7 @@ async function searchYouTube(
 
 export async function POST(request: Request) {
   try {
-    if (!isAdmin()) {
+    if (!(await isAdmin())) {
       return NextResponse.json(
         {
           status: "unauthorized",

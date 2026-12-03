@@ -1,0 +1,25 @@
+.root{min-height:100vh;background:#f7f9e9;color:#416b36;padding-bottom:60px}
+.header{max-width:1500px;margin:auto;padding:20px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.library{max-width:1500px;margin:auto;padding:24px 24px 40px}
+.searchBar{display:flex;gap:10px;align-items:center;margin-bottom:20px;flex-wrap:wrap}
+.searchBar input{flex:1;min-width:160px;padding:12px 16px;border:1px solid #cbdab0;border-radius:12px;background:white;color:#354b2d;font-size:15px}
+.searchBar button,.more button{border:1px solid #cbdab0;border-radius:10px;background:white;padding:10px 14px;font-weight:700;font-size:13px;color:#416b36}
+.searchBar button:hover,.more button:hover{background:#e8efcf}
+.filterToggle{display:none}
+.layout{display:grid;grid-template-columns:220px minmax(0,1fr);gap:24px;align-items:start}
+.sidebar{min-width:0;position:sticky;top:90px;max-height:calc(100dvh - 110px);overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:1px 3px 6px 1px}
+.cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;align-items:stretch}
+.card,.listCard{min-width:0;position:relative;border:1px solid #dce6bd;background:white;border-radius:14px;overflow:hidden;box-shadow:0 2px 7px #416b3608}
+.card{display:flex;flex-direction:column}
+.cover{position:relative;width:100%;aspect-ratio:1/1;background:#eaf0db;overflow:hidden}
+.coverImage{width:100%;height:100%;object-fit:cover;display:block}
+.placeholder{width:100%;height:100%;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:4px;background:linear-gradient(145deg,#eff3e1,#dce8c5);color:#61754f}
+.placeholder span{font-size:32px}.placeholder small{font-size:11px}
+.info{padding:12px;flex:1;min-width:0}.info h3,.listInfo h3{font-size:15px;line-height:1.4;white-space:normal;overflow-wrap:anywhere}.info p,.listInfo p{font-size:13px;color:#61754f}
+.like{align-self:flex-end;display:flex;align-items:center;gap:5px;padding:4px 12px 10px;font-size:12px}.like svg{width:20px;height:20px}.liked{color:#7965b4}
+.list{display:grid;gap:10px}.listCard{display:flex;align-items:center;gap:12px;padding:12px}.listCover{position:relative;flex:none;width:76px;height:76px;border-radius:9px;overflow:hidden;background:#eaf0db}.listCover .placeholder span{font-size:20px}.listCover .placeholder small{display:none}.listInfo{display:flex;align-items:center;gap:12px;flex:1;min-width:0}.listCard .like{align-self:center;padding:4px}.mediaButtons{display:flex;flex-direction:column;gap:5px;flex:none}
+.more{display:flex;flex-direction:column;align-items:center;gap:10px;margin:24px 0;font-size:13px;color:#61754f}
+@media(min-width:1500px){.cards{grid-template-columns:repeat(5,minmax(0,1fr))}}
+@media(max-width:1150px){.cards{grid-template-columns:repeat(3,minmax(0,1fr))}.layout{grid-template-columns:200px minmax(0,1fr);gap:16px}}
+@media(max-width:800px){.library{padding:16px 12px}.header{padding:16px 12px}.layout{grid-template-columns:minmax(0,1fr)}.sidebar{position:static;max-height:none;display:none}.sidebar.open{display:block}.filterToggle{display:block}.cards{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}}
+@media(max-width:540px){.cards{grid-template-columns:repeat(2,minmax(0,1fr))}.info{padding:9px}.listCard{flex-wrap:wrap;gap:8px}.listCover{width:64px;height:64px}.listInfo{flex-wrap:wrap}.mediaButtons{flex-direction:row;flex-wrap:wrap}.listCard .like{margin-left:auto}.searchBar{gap:6px}}

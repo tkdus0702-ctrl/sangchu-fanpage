@@ -34,19 +34,20 @@ export default function SchedulePage() {
   const [syncing, setSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState("");
 
-  const [currentMonth, setCurrentMonth] = useState(() => {
-    const today = new Date();
-    return new Date(today.getFullYear(), today.getMonth(), 1);
-  });
+  const [todayString, setTodayString] = useState("");
+  const [currentMonth, setCurrentMonth] = useState(new Date(2000, 0, 1));
+  const [selectedDate, setSelectedDate] = useState("");
+  const [view, setView] = useState<"calendar" | "list">("calendar");
+  const [loadError, setLoadError] = useState("");
 
-  const [selectedDate, setSelectedDate] = useState(() => {
-    const today = new Date();
-    return [
-      today.getFullYear(),
-      String(today.getMonth() + 1).padStart(2, "0"),
-      String(today.getDate()).padStart(2, "0"),
-    ].join("-");
-  });
+  useEffect(() => {
+    const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    setTodayString(today);
+    setSelectedDate(today);
+    setCurrentMonth(new Date(today + "T00:00:00"));
+    const timer = window.setInterval(() => setTodayString(new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date())), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -60,17 +61,18 @@ export default function SchedulePage() {
   const [formTime, setFormTime] = useState("00:00");
 
   const fetchSchedules = useCallback(async () => {
+    setLoadError("");
     try {
       const response = await fetch("/api/schedule", {
         cache: "no-store",
       });
       const result = await response.json();
 
-      if (result.success) {
-        setSchedules(result.schedules);
-      }
+      if (!response.ok || !result.success || !Array.isArray(result.schedules)) throw new Error("조회 실패");
+      setSchedules(result.schedules);
     } catch (error) {
       console.error("방송 일정 조회 실패:", error);
+      setLoadError("방송 기록을 불러오지 못했습니다. 다시 조회해 주세요.");
     } finally {
       setLoading(false);
     }
@@ -115,16 +117,33 @@ export default function SchedulePage() {
     });
   }, [year, month]);
 
-  const selectedSchedules = schedules.filter(
-    (item) => item.stream_date === selectedDate
-  );
-
-  const today = new Date();
-  const todayString = [
-    today.getFullYear(),
-    String(today.getMonth() + 1).padStart(2, "0"),
-    String(today.getDate()).padStart(2, "0"),
-  ].join("-");
+  const byDate = useMemo(() => {
+    const map = new Map<string, Schedule[]>();
+    for (const item of schedules) {
+      const list = map.get(item.stream_date) ?? [];
+      list.push(item);
+      map.set(item.stream_date, list);
+    }
+    for (const list of map.values()) list.sort((a,b) => (a.scheduled_time ?? "99:99").localeCompare(b.scheduled_time ?? "99:99"));
+    return map;
+  }, [schedules]);
+  const selectedSchedules = byDate.get(selectedDate) ?? [];
+  const monthPrefix = `${year}-${String(month + 1).padStart(2, "0")}`;
+  const monthRecords = schedules.filter(item => item.stream_date.startsWith(monthPrefix + "-"));
+  const completed = monthRecords.filter(item => item.status === "completed");
+  const broadcastDays = new Set(completed.map(item => item.stream_date));
+  const activeDays = new Set(monthRecords.filter(item => item.status !== "off").map(item => item.stream_date));
+  const offDays = new Set(monthRecords.filter(item => item.status === "off" && !activeDays.has(item.stream_date)).map(item => item.stream_date));
+  const totalMinutes = completed.reduce((sum,item) => sum + (item.duration_minutes ?? 0), 0);
+  const missingDuration = completed.filter(item => item.duration_minutes === null).length;
+  const statusLabel = (item: Schedule) => item.status === "off" ? "휴방" : item.status === "completed" ? "완료" : "예정";
+  const eventTitle = (item: Schedule) => item.status === "off" ? "휴방" : item.title || (item.status === "completed" ? "방송 기록" : "예정 방송");
+  const eventColor = (item: Schedule) => item.status === "off" ? "border-[#a3a3a3] bg-[#f0f0f0] text-[#555]" : item.status === "completed" ? "border-[#77994c] bg-[#e8f0da] text-[#416b36]" : "border-[#c4a044] bg-[#fff3ce] text-[#765a19]";
+  function goToday() {
+    if (!todayString) return;
+    setCurrentMonth(new Date(todayString + "T00:00:00"));
+    setSelectedDate(todayString);
+  }
 
   function openAddModal() {
     setEditingId(null);
@@ -256,157 +275,88 @@ export default function SchedulePage() {
   }
 
   function moveMonth(amount: number) {
-    setCurrentMonth(new Date(year, month + amount, 1));
+    const next = new Date(year, month + amount, 1);
+    setCurrentMonth(next);
+    setSelectedDate(`${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}-01`);
   }
 
+  if (!todayString || !selectedDate) return <div className="p-8 text-center text-[#416b36]">방송 일정을 준비하는 중...</div>;
+
   return (
-    <div className="min-h-screen px-4 py-12 sm:px-8">
-      <div className="mx-auto max-w-6xl">
-        <div className="mb-10 text-center">
-          <p className="mb-3 text-sm font-bold tracking-[0.3em] text-[#8eaa65]">
-            SANGCHU STREAM
-          </p>
-          <h1 className="text-4xl font-black text-[#416b36] sm:text-5xl">
-            방송 일정
-          </h1>
-          <p className="mt-4 text-sm text-[#82936e]">
-            유상츄의 방송 일정과 지난 방송 기록
-          </p>
-        </div>
-
-        <div className="rounded-[2rem] border border-[#dce8c6] bg-white/80 p-4 shadow-sm sm:p-8">
-          <div className="mb-7 flex items-center justify-between">
-            <button
-              onClick={() => moveMonth(-1)}
-              className="rounded-full bg-[#f0f5e5] px-4 py-2 font-bold text-[#557c42] hover:bg-[#e4edcf]"
-            >
-              ←
-            </button>
-
-            <h2 className="text-2xl font-black text-[#416b36]">
-              {year}년 {month + 1}월
-            </h2>
-
-            <button
-              onClick={() => moveMonth(1)}
-              className="rounded-full bg-[#f0f5e5] px-4 py-2 font-bold text-[#557c42] hover:bg-[#e4edcf]"
-            >
-              →
-            </button>
+    <div className="min-h-screen bg-[#f7f9e9] px-3 py-6 sm:px-6 sm:py-10">
+      <div className="mx-auto max-w-[1280px]">
+        <header className="mb-5 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold tracking-[0.24em] text-[#71874f]">SANGCHU STREAM</p>
+            <h1 className="mt-1 text-3xl font-black text-[#416b36] sm:text-4xl">방송 일정</h1>
+            <p className="mt-1 text-sm text-[#61754f]">유상츄의 방송 일정과 지난 방송 기록</p>
           </div>
-
-          <div className="grid grid-cols-7 gap-1 sm:gap-3">
-            {WEEKDAYS.map((day, index) => (
-              <div
-                key={day}
-                className={`py-3 text-center text-sm font-bold ${
-                  index === 0
-                    ? "text-rose-400"
-                    : index === 6
-                      ? "text-blue-400"
-                      : "text-[#82936e]"
-                }`}
-              >
-                {day}
-              </div>
-            ))}
-
-            {calendarDays.map((date, index) => {
-              if (!date) {
-                return (
-                  <div
-                    key={`empty-${index}`}
-                    className="min-h-28 sm:min-h-36"
-                  />
-                );
-              }
-
-              const daySchedules = schedules
-                .filter((item) => item.stream_date === date)
-                .sort((a, b) =>
-                  (a.scheduled_time ?? "99:99").localeCompare(
-                    b.scheduled_time ?? "99:99"
-                  )
-                );
-
-              const isSelected = selectedDate === date;
-              const isToday = todayString === date;
-              const dayNumber = Number(date.slice(-2));
-
-              return (
-                <button
-                  key={date}
-                  onClick={() => setSelectedDate(date)}
-                  className={`flex min-h-28 flex-col items-stretch rounded-xl border p-1.5 text-left transition sm:min-h-36 sm:rounded-2xl sm:p-2 ${
-                    isSelected
-                      ? "border-[#8caf59] bg-[#edf5df] shadow-sm"
-                      : "border-transparent hover:border-[#dce8c6] hover:bg-[#f7f9f0]"
-                  }`}
-                >
-                  <span
-                    className={`mb-1 flex h-6 w-6 shrink-0 items-center justify-center self-center rounded-full text-xs sm:mb-2 sm:h-7 sm:w-7 sm:text-sm ${
-                      isToday
-                        ? "bg-[#8caf59] font-bold text-white"
-                        : "font-semibold text-[#536b45]"
-                    }`}
-                  >
-                    {dayNumber}
+          <a href="https://www.sooplive.com/station/hiyam2411" target="_blank" rel="noopener noreferrer" className="rounded-xl border border-[#dce8c6] bg-white px-4 py-2 text-sm font-bold text-[#416b36]">SOOP 방송국 ↗</a>
+        </header>
+        <div className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
+          {[
+            { label: "이번 달 방송", value: `${completed.length}회`, note: "완료된 방송" },
+            { label: "총 방송 시간", value: formatDuration(totalMinutes), note: missingDuration ? `시간 미등록 ${missingDuration}건 제외` : "등록된 방송 시간" },
+            { label: "방송한 날", value: `${broadcastDays.size}일`, note: "날짜 기준" },
+            { label: "휴방일", value: `${offDays.size}일`, note: "등록된 휴방 기준" },
+          ].map(card => <div key={card.label} className="min-w-0 rounded-xl border border-[#dce8c6] bg-white p-3 sm:p-4">
+            <p className="text-xs font-bold text-[#61754f]">{card.label}</p>
+            <p className="mt-1 text-xl font-black text-[#416b36] sm:text-2xl">{loading || loadError ? "—" : card.value}</p>
+            <p className="mt-1 text-xs text-[#61754f]">{card.note}</p>
+          </div>)}
+        </div>
+        {loadError && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#fff3ce] p-3 text-sm text-[#765a19]">{loadError}<button onClick={() => {setLoading(true); void fetchSchedules();}} className="font-bold underline">다시 조회</button></div>}
+        <div className="overflow-hidden rounded-2xl border border-[#dce8c6] bg-white shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#dce8c6] p-3 sm:p-5">
+            <div className="flex items-center gap-2 sm:gap-4">
+              <button aria-label="이전 달" onClick={() => moveMonth(-1)} className="rounded-lg border border-[#dce8c6] px-3 py-2 font-bold text-[#416b36] hover:bg-[#edf3df]">‹</button>
+              <h2 className="text-lg font-black text-[#416b36] sm:text-2xl">{year}년 {month + 1}월</h2>
+              <button aria-label="다음 달" onClick={() => moveMonth(1)} className="rounded-lg border border-[#dce8c6] px-3 py-2 font-bold text-[#416b36] hover:bg-[#edf3df]">›</button>
+              <button onClick={goToday} className="rounded-lg bg-[#edf3df] px-3 py-2 text-xs font-bold text-[#416b36]">오늘</button>
+            </div>
+            <div className="flex rounded-lg bg-[#f0f4e7] p-1">
+              {([ ["calendar", "달력"], ["list", "목록"] ] as const).map(([id,label]) => <button key={id} aria-pressed={view === id} onClick={() => setView(id)} className={`rounded-md px-4 py-2 text-xs font-bold ${view === id ? "bg-white text-[#416b36] shadow-sm" : "text-[#61754f]"}`}>{label}</button>)}
+            </div>
+          </div>
+          {view === "calendar" ? (
+            <div className="grid grid-cols-7 gap-px bg-[#e2e9d5]">
+              {WEEKDAYS.map((day,index) => <div key={day} className={`bg-[#f5f7ee] py-3 text-center text-sm font-bold ${index === 0 ? "text-[#a94444]" : index === 6 ? "text-[#365e9a]" : "text-[#61754f]"}`}>{day}</div>)}
+              {calendarDays.map((date,index) => {
+                if (!date) return <div key={`empty-${index}`} className="min-h-20 bg-[#f5f7f0] sm:min-h-28" />;
+                const daySchedules = byDate.get(date) ?? [];
+                const isSelected = selectedDate === date;
+                const isToday = todayString === date;
+                return <button key={date} onClick={() => setSelectedDate(date)} aria-pressed={isSelected} aria-label={`${date}, 기록 ${daySchedules.length}건`} className={`relative flex min-h-20 min-w-0 flex-col gap-1 p-1 text-left sm:min-h-28 sm:p-2 ${isSelected ? "z-10 bg-[#f0f5e1] ring-2 ring-inset ring-[#77994c]" : "bg-white hover:bg-[#f7f9f0]"}`}>
+                  <span className="flex items-center justify-between gap-1">
+                    <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold sm:text-sm ${isToday ? "bg-[#416b36] text-white" : "text-[#416b36]"}`}>{Number(date.slice(-2))}</span>
+                    {isToday && <span className="hidden text-[10px] font-bold text-[#416b36] md:inline">TODAY</span>}
                   </span>
-
-                  <div className="flex w-full flex-col gap-1">
-                    {daySchedules.map((item) => (
-                      <div
-                        key={item.id}
-                        className={`w-full rounded px-1 py-1 text-left text-[9px] leading-tight sm:px-1.5 sm:py-1.5 sm:text-xs ${
-                          item.status === "off"
-                            ? "bg-[#e5e5e5] text-[#777777]"
-                            : item.status === "completed"
-                              ? "bg-[#e4efd5] text-[#628744]"
-                              : "bg-[#fff2c9] text-[#987b2e]"
-                        }`}
-                      >
-                        {item.status === "off" ? (
-                          <span className="font-bold">휴방</span>
-                        ) : (
-                          <>
-                            {item.scheduled_time && (
-                              <span className="block font-bold">
-                                {item.scheduled_time.slice(0, 5)}
-                              </span>
-                            )}
-                            <span className="block break-words font-medium">
-                              {item.title ||
-                                (item.status === "completed"
-                                  ? "방송 기록"
-                                  : "예정 방송")}
-                            </span>
-                          </>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mt-6 flex flex-wrap gap-5 border-t border-[#e8eedc] pt-5 text-xs font-medium text-[#82936e]">
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#8caf59]" />
-              지난 방송
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#e7c75e]" />
-              방송 예정
-            </span>
-            <span className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-[#a3a3a3]" />
-              휴방
-            </span>
+                  {daySchedules.slice(0,2).map(item => <span key={item.id} title={`${statusLabel(item)} · ${eventTitle(item)}`} className={`block min-w-0 rounded border-l-2 px-1 py-1 text-[10px] leading-tight sm:px-2 sm:text-xs ${eventColor(item)}`}>
+                    <span className="block truncate font-bold">{item.status !== "off" && item.scheduled_time ? item.scheduled_time.slice(0,5) + " " : ""}{statusLabel(item)}</span>
+                    {item.status !== "off" && <span className="hidden truncate sm:block">{eventTitle(item)}</span>}
+                  </span>)}
+                  {daySchedules.length > 2 && <span className="text-[10px] font-bold text-[#61754f]">+{daySchedules.length-2}건</span>}
+                </button>;
+              })}
+            </div>
+          ) : (
+            <div className="divide-y divide-[#e2e9d5]">
+              {calendarDays.filter((date): date is string => Boolean(date && byDate.has(date))).map(date => <button key={date} onClick={() => {setSelectedDate(date); document.getElementById("schedule-detail")?.scrollIntoView({behavior:"smooth",block:"start"});}} aria-pressed={selectedDate===date} className={`flex w-full items-start gap-3 p-3 text-left sm:p-4 ${selectedDate===date?"bg-[#edf3df]":"hover:bg-[#f7f9f0]"}`}>
+                <span className="w-16 shrink-0 text-sm font-black text-[#416b36]">{Number(date.slice(-2))}일 ({WEEKDAYS[new Date(date+"T00:00:00").getDay()]})</span>
+                <span className="min-w-0 flex-1 space-y-2">{(byDate.get(date) ?? []).map(item => <span key={item.id} className="flex flex-wrap items-center gap-2 text-sm text-[#416b36]"><span className={`rounded border-l-2 px-2 py-1 text-xs font-bold ${eventColor(item)}`}>{statusLabel(item)}</span>{item.status!=="off" && <span className="font-bold">{item.scheduled_time?.slice(0,5) ?? "시간 미정"}</span>}<span className="min-w-0 break-words">{eventTitle(item)}</span></span>)}</span>
+              </button>)}
+              {!monthRecords.length && <p className="p-8 text-center text-sm text-[#61754f]">{loading ? "조회 중..." : "등록된 기록이 없습니다."}</p>}
+            </div>
+          )}
+          <div className="flex flex-wrap gap-4 p-3 text-xs font-semibold text-[#61754f] sm:px-5">
+            <span className="rounded border-l-2 border-[#77994c] bg-[#e8f0da] px-2 py-1 text-[#416b36]">방송 완료</span>
+            <span className="rounded border-l-2 border-[#c4a044] bg-[#fff3ce] px-2 py-1 text-[#765a19]">방송 예정</span>
+            <span className="rounded border-l-2 border-[#a3a3a3] bg-[#f0f0f0] px-2 py-1 text-[#555]">휴방</span>
+            <span className="ml-auto self-center">날짜를 선택하면 상세 기록을 볼 수 있어요.</span>
           </div>
         </div>
 
-        <div className="mt-8 rounded-[2rem] border border-[#dce8c6] bg-white/80 p-6 shadow-sm sm:p-8">
+        <div id="schedule-detail" className="mt-5 scroll-mt-24 rounded-2xl border border-[#dce8c6] bg-white p-4 shadow-sm sm:p-6">
           <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="text-xs font-bold tracking-widest text-[#9ab477]">
@@ -414,7 +364,7 @@ export default function SchedulePage() {
               </p>
               <h2 className="mt-1 text-2xl font-black text-[#416b36]">
                 {Number(selectedDate.slice(5, 7))}월{" "}
-                {Number(selectedDate.slice(8, 10))}일
+                {Number(selectedDate.slice(8, 10))}일 {WEEKDAYS[new Date(selectedDate + "T00:00:00").getDay()]}요일
               </h2>
             </div>
 
@@ -496,9 +446,9 @@ export default function SchedulePage() {
                           : "예정 방송")}
                     </h3>
 
-                    {item.scheduled_time && (
+                    {item.status !== "off" && item.scheduled_time && (
                       <p className="mt-1 text-sm font-bold text-[#8caf59]">
-                        예정 시간 · {item.scheduled_time.slice(0, 5)}
+                        {item.status === "completed" ? "방송 시작" : "예정 시간"} · {item.scheduled_time.slice(0, 5)}
                       </p>
                     )}
 
@@ -515,6 +465,10 @@ export default function SchedulePage() {
                     )}
                   </div>
 
+                  <div className="flex flex-wrap items-center gap-2">
+                  {item.status === "completed" && item.vod_id && (
+                    <a href={`https://vod.sooplive.com/player/${encodeURIComponent(item.vod_id)}`} target="_blank" rel="noopener noreferrer" className="rounded-lg bg-[#416b36] px-4 py-2 text-xs font-bold text-white">다시보기 ↗</a>
+                  )}
                   {isAdmin && (
                     <div className="flex gap-2">
                       <button
@@ -531,6 +485,7 @@ export default function SchedulePage() {
                       </button>
                     </div>
                   )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -538,8 +493,8 @@ export default function SchedulePage() {
         </div>
 
         {modalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-            <div className="w-full max-w-md rounded-[2rem] bg-[#f7f9e9] p-7 shadow-xl">
+          <div className="fixed inset-0 z-[10000] flex items-center justify-center overflow-y-auto bg-black/40 p-4">
+            <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl bg-[#f7f9e9] p-5 shadow-xl">
               <h2 className="text-2xl font-black text-[#416b36]">
                 {editingId ? "방송 기록 수정" : "방송 기록 추가"}
               </h2>

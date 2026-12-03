@@ -5,6 +5,8 @@ import { supabase } from "@/lib/supabase";
 
 import QueuePanel from "@/app/components/QueuePanel";
 import SongStats from "./SongStats";
+import styles from "./songbook-layout.module.css";
+import SongCover from "./SongCover";
 import SongbookModals from "./SongbookModals";
 import SongbookMediaModals from "./SongbookMediaModals";
 import {
@@ -81,6 +83,9 @@ const [requestedSongIds, setRequestedSongIds] =
 
   // 보기 방식
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+
+  const [visibleCount, setVisibleCount] = useState(48);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   // 노래책 / 노래 통계 탭
   const [activeTab, setActiveTab] = useState<"songbook" | "stats">("songbook");
@@ -462,7 +467,7 @@ const handleSoopSongRequest = async (message: SoopChatMessage) => {
 };
 
 
-// SOOP 채팅 연결 및 자동 재연결
+// SOOP 채팅 수동 연결
 const connectSoopChat = async (
   fromOAuthCallback = false,
   automatic = false
@@ -491,6 +496,9 @@ const connectSoopChat = async (
   setSoopStatus(automatic ? "SOOP 채팅 재연결 중..." : "SOOP 인증 확인 중...");
 
   let sdk: SoopChatSdk | null = null;
+  let offlineDetected = false;
+  const offlineMessage = "방송 중이 아닙니다. 방송 시작 후 채팅을 연결해주세요.";
+  const isOfflineError = (value: unknown) => /진행\s*중인\s*방송이\s*없습니다|\(104\)|^104$/.test(String(value ?? ""));
 
   try {
     const tokenResponse = await fetch("/api/soop/test-token", {
@@ -515,6 +523,16 @@ const connectSoopChat = async (
     }
 
     setSoopAuthenticated(true);
+    // 읽기 전용 방송 상태 확인. 조회 실패 시 기존 수동 연결은 허용한다.
+    const live = await fetch("/api/home/live", { cache: "no-store", signal: AbortSignal.timeout(10000) })
+      .then(response => response.ok ? response.json() : null)
+      .catch(() => null);
+    if (attemptId !== soopAttemptIdRef.current) return;
+    if (live?.status === "offline") {
+      setSoopConnected(false);
+      setSoopStatus(offlineMessage);
+      return;
+    }
     setSoopStatus("채팅 SDK 로드 중...");
     await loadSoopSdk();
 
@@ -548,6 +566,13 @@ const connectSoopChat = async (
     });
 
     sdk.handleError((code, message) => {
+      if (soopSdkRef.current !== sdk) return;
+      if (isOfflineError(code) || isOfflineError(message)) {
+        offlineDetected = true;
+        setSoopConnected(false);
+        setSoopStatus(offlineMessage);
+        return;
+      }
       console.error("[SOOP SDK 오류]", code, message);
       setSoopStatus(`SDK 오류: ${code}`);
     });
@@ -559,6 +584,8 @@ const connectSoopChat = async (
     // 사용자가 로그아웃했거나 더 최신 연결 시도가 시작됐다면 중단
     if (attemptId !== soopAttemptIdRef.current) return;
 
+    if (offlineDetected) throw new Error(offlineMessage);
+
     // 연결 확인 대기 중 SDK가 종료되었는지 확인
     if (soopSdkRef.current !== sdk) {
       throw new Error("채팅 연결이 도중에 종료되었습니다.");
@@ -567,6 +594,7 @@ const connectSoopChat = async (
     const room = await sdk.getRoomInfo();
     if (attemptId !== soopAttemptIdRef.current) return;
 
+    if (offlineDetected) throw new Error(offlineMessage);
     if (!room.bjId || room.chatNumber === 0) {
       throw new Error("방송 정보를 가져오지 못했습니다.");
     }
@@ -577,9 +605,10 @@ const connectSoopChat = async (
     setSoopStatus(`연결됨: ${room.bjId}`);
   } catch (error) {
     const errorMessage = error instanceof Error ? error.message : String(error);
-    console.error("[SOOP 연결 실패]", error);
+    const offline = offlineDetected || isOfflineError(errorMessage);
+    if (!offline) console.error("[SOOP 연결 실패]", error);
     setSoopConnected(false);
-    setSoopStatus(`연결 실패: ${errorMessage}`);
+    setSoopStatus(offline ? offlineMessage : `연결 실패: ${errorMessage}`);
 
     if (sdk && soopSdkRef.current === sdk) {
       soopSdkRef.current = null;
@@ -1032,7 +1061,7 @@ const logoutSoop = async () => {
   }
 };
 
-  // 페이지 진입 시 관리자와 SOOP 인증 상태를 확인하고 자동 연결
+  // 페이지 진입 시 관리자와 SOOP 인증 상태만 확인
   useEffect(() => {
     let cancelled = false;
 
@@ -1073,8 +1102,8 @@ const logoutSoop = async () => {
         setSoopAuthenticated(hasToken);
 
         if (hasToken) {
-          soopShouldReconnectRef.current = true;
-          await connectSoopChat(true, true);
+          soopShouldReconnectRef.current = false;
+          setSoopStatus("SOOP 인증 완료 · 채팅 연결 대기 중");
         } else if (isOAuthCallback) {
           setSoopStatus("SOOP 인증 상태를 확인해주세요.");
         } else {
@@ -1658,6 +1687,8 @@ const handleDeleteCover = async (
     ? allArtists
     : [...firstArtists, ...Array.from(artistFilter).filter((artist) => !firstArtists.includes(artist))];
 
+  useEffect(() => { setVisibleCount(48); }, [search, categoryFilter, artistFilter, difficultyFilter, sortMode, viewMode]);
+
   // 검색 + 필터
   const filteredSongs = songs.filter(
     (song) => {
@@ -1773,10 +1804,10 @@ const matchesCategory =
   });
 
   return (
-    <main className="min-h-screen bg-[#f7f9f0] text-[#416b36]">
+    <main className={styles.root}>
       {/* 헤더 */}
       <header className="border-b border-[#dce8c6] bg-[#f7f9f0]">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-5 sm:px-6">
+        <div className={styles.header}>
           <div
             onClick={() =>
               window.scrollTo({
@@ -1805,7 +1836,7 @@ const matchesCategory =
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
 
             {isAdmin && (
               <>
@@ -1852,7 +1883,7 @@ const matchesCategory =
           disabled={soopBusy || soopLoggingOut}
           className="rounded-full border border-[#dce8c6] bg-white px-3 py-2 text-sm font-medium text-[#8caf59] transition hover:bg-[#e4efd5] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {soopBusy ? "⏳ 채팅 연결 중..." : "🔄 채팅 재연결"}
+          {soopBusy ? "⏳ 채팅 연결 중..." : "🔄 채팅 연결"}
         </button>
       )}
     </>
@@ -1975,9 +2006,14 @@ const matchesCategory =
       {activeTab === "songbook" && (
         <>
       {/* 본문 */}
-      <section className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:py-10">
-        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[260px_minmax(0,1fr)] xl:gap-8">
-        <aside className="min-w-0 lg:sticky lg:top-24 lg:self-start lg:pr-1">
+      <section className={styles.library}>
+        <div className={styles.searchBar}>
+          <input aria-label="곡명 또는 가수 검색" value={search} onChange={e => setSearch(e.target.value)} placeholder="곡명 또는 가수 검색" />
+          <button type="button" onClick={() => setFiltersOpen(v => !v)} className={styles.filterToggle} aria-expanded={filtersOpen}>필터 {filtersOpen ? "접기" : "펼치기"}</button>
+          <button type="button" onClick={() => { setSearch(""); setCategoryFilter([]); setArtistFilter(new Set()); setDifficultyFilter(null); }}>초기화</button>
+        </div>
+        <div className={styles.layout}>
+        <aside className={`${styles.sidebar} ${filtersOpen ? styles.open : ""}`}>
 {/* 공지사항 미니 카드 */}
 <button
   type="button"
@@ -2004,20 +2040,7 @@ const matchesCategory =
   </div>
 </button>
 
-{/* 검색 */}
-        <div className="mb-3">
-          <input
-            type="text"
-            value={search}
-            onChange={(e) =>
-              setSearch(e.target.value)
-            }
-            placeholder="노래 제목이나 아티스트 검색..."
-            className="w-full rounded-xl border border-[#dce8c6] bg-white/90 px-3 py-2.5 text-sm outline-none shadow-sm transition placeholder:text-[#a0ad91] focus:border-[#8caf59] focus:ring-2 focus:ring-[#8caf59]/10"
-          />
-        </div>
-
-        {/* 필터 */}
+{/* 필터 */}
         <div className="rounded-2xl border border-[#dce8c6] bg-white/85 p-3 shadow-sm">
           <div>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -2483,12 +2506,10 @@ const matchesCategory =
         {/* 노래 목록 */}
         <div
           className={
-            viewMode === "grid"
-              ? "grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3"
-              : "grid gap-4"
+            viewMode === "grid" ? styles.cards : styles.list
           }
         >
-          {sortedSongs.map(
+          {sortedSongs.slice(0, visibleCount).map(
             (song) => {
               const isLiked =
                 likedSongs[
@@ -2507,16 +2528,12 @@ const matchesCategory =
               return (
                 <div
                   key={song.id}
-                  className={
-                    viewMode === "grid"
-                      ? "group relative flex min-h-[360px] w-full flex-col overflow-hidden rounded-2xl border border-[#dce8c6] bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-[#dce8c6] hover:shadow-md"
-                      : "group relative flex w-full items-center justify-between overflow-hidden rounded-2xl border border-[#dce8c6] bg-white p-4 pr-20 shadow-sm transition hover:-translate-y-0.5 hover:border-[#dce8c6] hover:shadow-md"
-                  }
+                  className={viewMode === "grid" ? styles.card : styles.listCard}
                 >
                   {/* 블럭형 커버 */}
                   {viewMode ===
                     "grid" && (
-                    <div className="relative aspect-square w-full overflow-hidden bg-[#f7f9f0]">
+                    <div className={styles.cover}>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -2534,31 +2551,7 @@ const matchesCategory =
                               ? "✓ 요청 완료"
                               : "🎤 요청"}
                       </button>
-                      {song.cover_url ? (
-                        <img
-                          src={
-                            song.cover_url
-                          }
-                          alt={
-                            song.title +
-                            " 앨범 커버"
-                          }
-                          className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center">
-                          <div className="text-center">
-                            <div className="text-5xl text-[#dce8c6]">
-                              ♪
-                            </div>
-
-                            <p className="mt-2 text-xs text-[#a0ad91]">
-                              커버 없음
-                            </p>
-                          </div>
-                        </div>
-                      )}
+                      <SongCover url={song.cover_url} title={song.title} />
                     {/* 표지 하단 버튼 */}
 <div className="absolute bottom-0 left-0 right-0 z-20 flex">
   <button
@@ -2589,7 +2582,7 @@ const matchesCategory =
                   {/* 리스트형 커버 */}
                   {viewMode ===
                     "list" && (
-                    <div className="relative mr-4 h-20 w-20 shrink-0 overflow-hidden rounded-xl bg-[#f7f9f0]">
+                    <div className={styles.listCover}>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -2608,25 +2601,7 @@ const matchesCategory =
                               ? "✓ 요청됨"
                               : "🎤 요청"}
                       </button>
-                      {song.cover_url ? (
-                        <img
-                          src={
-                            song.cover_url
-                          }
-                          alt={
-                            song.title +
-                            " 앨범 커버"
-                          }
-                          className="h-full w-full object-cover"
-                          loading="lazy"
-                        />
-                      ) : (
-                        <div className="flex h-full w-full items-center justify-center">
-                          <span className="text-2xl text-[#dce8c6]">
-                            ♪
-                          </span>
-                        </div>
-                      )}
+                      <SongCover url={song.cover_url} title={song.title} />
                       
                     </div>
                   )}
@@ -2634,9 +2609,7 @@ const matchesCategory =
                   {/* 노래 정보 */}
 <div
   className={
-    viewMode === "grid"
-      ? "min-w-0 flex-1 p-4"
-      : "flex min-w-0 flex-1 items-center"
+    viewMode === "grid" ? styles.info : styles.listInfo
   }
 >
   {/* 제목 및 아티스트 */}
@@ -2707,7 +2680,7 @@ const matchesCategory =
 
   {/* 리스트형 전용 INST / 가사 버튼 */}
   {viewMode === "list" && (
-    <div className="ml-5 mr-12 flex shrink-0 flex-col gap-2">
+    <div className={styles.mediaButtons}>
       <button
         type="button"
         onClick={(e) => {
@@ -2738,17 +2711,7 @@ const matchesCategory =
   onClick={() =>
     handleLike(song.id)
   }
-  className={
-    viewMode === "grid"
-      ? "absolute bottom-11 right-2 flex flex-col items-center justify-center rounded-2xl px-3 py-2 transition " +
-        (isLiked
-          ? "bg-[#f6f2ff]"
-          : "bg-transparent hover:bg-[#f7f9f0]")
-      : "absolute right-4 top-1/2 flex -translate-y-1/2 flex-col items-center justify-center rounded-2xl px-3 py-2 transition " +
-        (isLiked
-          ? "bg-[#f6f2ff]"
-          : "bg-transparent hover:bg-[#f7f9f0]")
-  }
+  className={`${styles.like} ${isLiked ? styles.liked : ""}`}
   aria-label={
     isLiked
       ? "좋아요 취소"
@@ -2802,6 +2765,12 @@ const matchesCategory =
           )}
         </div>
 
+        {sortedSongs.length > 0 && (
+          <div className={styles.more}>
+            <span>{Math.min(visibleCount, sortedSongs.length)} / {sortedSongs.length}곡 표시</span>
+            {visibleCount < sortedSongs.length && <button type="button" onClick={() => setVisibleCount(n => n + 48)}>48곡 더 보기</button>}
+          </div>
+        )}
         {/* 검색 결과 없음 */}
         {sortedSongs.length ===
           0 && (

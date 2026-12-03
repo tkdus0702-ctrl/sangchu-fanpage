@@ -10,6 +10,8 @@ const navItems = [
   { label: "PROFILE", href: "/profile" },
   { label: "SCHEDULE", href: "/schedule" },
   { label: "SONGBOOK", href: "/songbook" },
+  { label: "NOTICE", href: "/notice" },
+  { label: "STATISTICS", href: "/statistics" },
 ];
 
 export default function Navbar() {
