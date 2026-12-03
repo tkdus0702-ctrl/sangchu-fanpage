@@ -94,7 +94,7 @@ lyrics: lyrics,
       }
 
       alert("노래가 저장되었습니다!");
-      router.push("/");
+      router.push("/songbook");
       router.refresh();
     } catch (error) {
       console.error("노래 저장 오류:", error);
@@ -109,7 +109,7 @@ lyrics: lyrics,
       <header className="border-b border-[#eadfd5] bg-white/80">
         <div className="mx-auto max-w-3xl px-6 py-5">
           <Link
-            href="/"
+            href="/songbook"
             className="text-sm text-[#9a887b] hover:text-[#8b6f5c]"
           >
             ← 노래책으로 돌아가기
@@ -271,7 +271,7 @@ lyrics: lyrics,
 
             <div className="flex gap-3 pt-2">
               <Link
-                href="/"
+                href="/songbook"
                 className="flex-1 rounded-xl border border-[#eadfd5] py-3 text-center text-sm font-medium hover:bg-[#fffaf5]"
               >
                 취소

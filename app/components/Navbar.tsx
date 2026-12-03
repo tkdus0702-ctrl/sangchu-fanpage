@@ -6,9 +6,9 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 
 const navItems = [
-  { label: "PROFILE", href: "/" },
+  { label: "HOME", href: "/" },
+  { label: "PROFILE", href: "/profile" },
   { label: "SCHEDULE", href: "/schedule" },
-  //{ label: "YOUTUBE", href: "/youtube" },
   { label: "SONGBOOK", href: "/songbook" },
 ];
 
@@ -98,7 +98,7 @@ export default function Navbar() {
   return (
     <>
       <header className="sticky top-0 z-50 w-full border-b border-[#dce6bd] bg-[#f7f9e9]/95 backdrop-blur-xl">
-        <nav className="mx-auto flex h-20 max-w-7xl items-center justify-between px-6">
+        <nav className="mx-auto flex min-h-20 max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-2 sm:px-6">
           <Link
             href="/"
             className="text-xl font-black tracking-[0.12em] text-[#416b36]"
@@ -106,7 +106,7 @@ export default function Navbar() {
             SANGCHU<span className="text-[#a8cb68]">.</span>
           </Link>
 
-          <div className="flex items-center gap-3 sm:gap-8">
+          <div className="flex max-w-full flex-wrap items-center gap-x-3 gap-y-1 sm:gap-x-8">
             {navItems.map((item) => {
               const active =
                 item.href === "/"
