@@ -5,6 +5,7 @@ import { supabase } from "@/lib/supabase";
 
 import QueuePanel from "@/app/components/QueuePanel";
 import SongStats from "./SongStats";
+import { getPlayCount, type PlayCounts } from "./play-counts";
 import styles from "./songbook-layout.module.css";
 import SongCover from "./SongCover";
 import SongbookModals from "./SongbookModals";
@@ -92,8 +93,33 @@ const [requestedSongIds, setRequestedSongIds] =
 
   // 정렬
   const [sortMode, setSortMode] = useState<
-    "latest" | "artist" | "title" | "popular"
+    "latest" | "artist" | "title" | "popular" | "mostPlayed" | "leastPlayed"
   >("latest");
+
+  const [playCounts, setPlayCounts] = useState<PlayCounts | null>(null);
+  const [playCountError, setPlayCountError] = useState(false);
+  const [playCountRetry, setPlayCountRetry] = useState(0);
+  const playSort = sortMode === "mostPlayed" || sortMode === "leastPlayed";
+
+  useEffect(() => {
+    if (!playSort || activeTab !== "songbook") return;
+    const controller = new AbortController();
+    setPlayCounts(null);
+    setPlayCountError(false);
+    void (async () => {
+      try {
+        const response = await fetch("/api/song-play-counts", {
+          cache: "no-store", signal: controller.signal,
+        });
+        if (!response.ok) throw new Error("Play counts unavailable");
+        const data: PlayCounts = await response.json();
+        if (!controller.signal.aborted) setPlayCounts(data);
+      } catch {
+        if (!controller.signal.aborted) setPlayCountError(true);
+      }
+    })();
+    return () => controller.abort();
+  }, [playSort, activeTab, playCountRetry]);
 
   // 로그인
   const [showLogin, setShowLogin] = useState(false);
@@ -1738,7 +1764,12 @@ const matchesCategory =
   const sortedSongs = [
     ...filteredSongs,
   ].sort((a, b) => {
-    if (sortMode === "latest") {
+    if (playSort && playCounts) {
+      const difference = getPlayCount(playCounts, a) - getPlayCount(playCounts, b);
+      return (sortMode === "mostPlayed" ? -difference : difference) ||
+        String(a.title || "").localeCompare(String(b.title || ""), "ko") || a.id - b.id;
+    }
+    if (playSort || sortMode === "latest") {
       return b.id - a.id;
     }
 
@@ -2402,6 +2433,8 @@ const matchesCategory =
                     | "artist"
                     | "title"
                     | "popular"
+                    | "mostPlayed"
+                    | "leastPlayed"
                 )
               }
               className="rounded-xl border border-[#dce8c6] bg-white px-4 py-2.5 text-sm font-medium text-[#8caf59] outline-none transition hover:bg-[#edf5df] focus:border-[#8caf59]"
@@ -2421,7 +2454,14 @@ const matchesCategory =
               <option value="popular">
                 ❤️ 인기순
               </option>
+              <option value="mostPlayed">🎤 많이 부른 순</option>
+              <option value="leastPlayed">🎵 안 부른 순</option>
             </select>
+            {playSort && !playCounts && (
+              <span role="status" className="text-xs text-[#416b36]">
+                {playCountError ? <>기록 조회 실패 <button type="button" className="underline" onClick={() => setPlayCountRetry(n => n + 1)}>다시 시도</button></> : "부른 횟수 불러오는 중…"}
+              </span>
+            )}
 
             {/* 보기 전환 */}
             <div className="flex rounded-xl border border-[#dce8c6] bg-white p-1">
