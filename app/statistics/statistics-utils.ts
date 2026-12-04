@@ -20,6 +20,13 @@ export function aggregate(data: StatsData, today: string, period: Period) {
   for(const r of b) days.set(r.stream_date, (days.get(r.stream_date)||0)+1);
   const known = b.filter(r => typeof r.duration_minutes === "number" && Number.isFinite(r.duration_minutes) && r.duration_minutes >= 0);
   const minutes = known.reduce((a,r)=>a+r.duration_minutes!,0);
+  const daily = new Map<string, { count: number; minutes: number }>();
+  for (const r of known) {
+    const entry = daily.get(r.stream_date) || { count: 0, minutes: 0 };
+    entry.count++; entry.minutes += r.duration_minutes!; daily.set(r.stream_date, entry);
+  }
+  const completeDays = [...daily].filter(([date, entry]) => entry.count === days.get(date));
+  const dailyAverage = completeDays.length ? completeDays.reduce((sum, [, entry]) => sum + entry.minutes, 0) / completeDays.length : null;
   const offDays = new Set(data.broadcasts.filter(r=>r.status==="off"&&inRange(r.stream_date)&&!days.has(r.stream_date)).map(r=>r.stream_date)).size;
   let streak=0,run=0,prev=-Infinity;
   for(const d of [...days.keys()].sort()){const n=dayNumber(d);run=n===prev+1?run+1:1;streak=Math.max(streak,run);prev=n;}
@@ -29,5 +36,5 @@ export function aggregate(data: StatsData, today: string, period: Period) {
   const p = data.plays.filter(r=>inRange(kstDay(new Date(r.sung_at))));
   const songs = new Map<string,{label:string;value:number}>();
   for(const r of p){const label=`${r.title} · ${r.artist || "가수 미등록"}`; const key=r.song_id==null?`text:${label.trim().toLowerCase()}`:`id:${r.song_id}`; const entry=songs.get(key); if(entry)entry.value++;else songs.set(key,{label,value:1});}
-  return {count:b.length,known:known.length,minutes,days:days.size,offDays,streak,multiDays:[...days.values()].filter(n=>n>=2).length,longest:known.reduce((a,r)=>Math.max(a,r.duration_minutes!),0),weekdays,times:["새벽","오전","오후","저녁","시간 미등록"].map((label,i)=>({label,value:timeCounts[i]})),months:groupMonths(known.map(r=>({date:r.stream_date,value:r.duration_minutes!}))),playCount:p.length,playMonths:groupMonths(p.map(r=>({date:kstDay(new Date(r.sung_at)),value:1}))),topSongs:[...songs.values()].sort((a,b)=>b.value-a.value||a.label.localeCompare(b.label)).slice(0,10),recent:[...p].sort((a,b)=>Date.parse(b.sung_at)-Date.parse(a.sung_at)).slice(0,10)};
+  return {dailyAverage, averageDays:completeDays.length,count:b.length,known:known.length,minutes,days:days.size,offDays,streak,multiDays:[...days.values()].filter(n=>n>=2).length,longest:known.reduce((a,r)=>Math.max(a,r.duration_minutes!),0),weekdays,times:["새벽","오전","오후","저녁","시간 미등록"].map((label,i)=>({label,value:timeCounts[i]})),months:groupMonths(known.map(r=>({date:r.stream_date,value:r.duration_minutes!}))),playCount:p.length,playMonths:groupMonths(p.map(r=>({date:kstDay(new Date(r.sung_at)),value:1}))),topSongs:[...songs.values()].sort((a,b)=>b.value-a.value||a.label.localeCompare(b.label)).slice(0,10),recent:[...p].sort((a,b)=>Date.parse(b.sung_at)-Date.parse(a.sung_at)).slice(0,10)};
 }

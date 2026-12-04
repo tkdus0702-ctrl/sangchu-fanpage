@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import LatestNotices from "./LatestNotices";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type Live = { status: "live" | "offline" | "unknown"; title: string | null };
 type Schedule = { id: number; status: string; title: string | null; stream_date: string; scheduled_time: string | null };
@@ -16,22 +16,25 @@ function formatDate(value: string) { return value.slice(5).replace("-", "."); }
 
 export default function HomeDashboard() {
   const [live, setLive] = useState<Live | null>(null);
+  const [liveLoading, setLiveLoading] = useState(false);
+  const refreshLive = useRef<(() => void) | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [failed, setFailed] = useState(false);
   const [today, setToday] = useState("");
   useEffect(() => {
     const controller = new AbortController();
     let liveBusy = false;
-    async function loadLive() {
+    async function loadLive(force = false) {
       if (document.hidden || liveBusy) return;
       liveBusy = true;
+      setLiveLoading(true);
       try {
-        const res = await fetch("/api/home/live", { signal: controller.signal });
+        const res = await fetch(force ? `/api/home/live?refresh=1&t=${Date.now()}` : "/api/home/live", { signal: controller.signal, ...(force ? { cache: "no-store" as const } : {}) });
         if (!res.ok) throw new Error();
         const data = await res.json();
         if (!controller.signal.aborted) setLive(data);
       } catch { if (!controller.signal.aborted) setLive({ status: "unknown", title: null }); }
-      finally { liveBusy = false; }
+      finally { liveBusy = false; if (!controller.signal.aborted) setLiveLoading(false); }
     }
     async function loadSummary() {
       try {
@@ -43,10 +46,11 @@ export default function HomeDashboard() {
     }
     function refresh() { if (!document.hidden) { setToday(kstDate()); void loadLive(); } }
     function onVisible() { if (!document.hidden) { refresh(); void loadSummary(); } }
+    refreshLive.current = () => { void loadLive(true); };
     refresh(); void loadSummary();
     const timer = window.setInterval(refresh, 60000);
     document.addEventListener("visibilitychange", onVisible);
-    return () => { controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+    return () => { refreshLive.current = null; controller.abort(); window.clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
   const elapsed = today ? dayNumber(today) - dayNumber("2024-12-28") + 1 : null;
   const year = today ? Number(today.slice(0, 4)) : 0;
@@ -66,11 +70,16 @@ export default function HomeDashboard() {
   return (
     <section className="mx-auto max-w-6xl space-y-6 px-5 py-8 sm:px-8 sm:py-10">
       <div className="grid gap-3 md:grid-cols-[1.4fr_1fr_1fr]">
-        <a href="https://play.sooplive.com/hiyam2411" target="_blank" rel="noopener noreferrer" className={card}>
+        <div className={`${card} relative`}>
+          <button type="button" onClick={() => refreshLive.current?.()} disabled={liveLoading} aria-label="방송 상태 새로고침" title="방송 상태 새로고침" className="absolute right-3 top-3 z-10 grid h-9 w-9 place-items-center rounded-lg text-[#416b36] transition hover:bg-[#edf3dd] focus-visible:outline-2 focus-visible:outline-[#416b36] disabled:opacity-50">
+            <svg className={`h-4 w-4 ${liveLoading ? "motion-safe:animate-spin" : ""}`} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 7a7 7 0 0 1 11.5-1L20 12M4 12l2.4 6A7 7 0 0 0 17.9 17"/></svg>
+          </button>
+          <a href="https://play.sooplive.com/hiyam2411" target="_blank" rel="noopener noreferrer" className="block rounded-lg pr-7 focus-visible:outline-2 focus-visible:outline-[#416b36]">
           <p className="text-xs font-bold tracking-widest text-[#526344]">LIVE STATUS</p>
           <p className="mt-3 text-xl font-black" aria-live="polite">{live?.status === "live" ? "● " : ""}{status} <span className="text-sm">↗</span></p>
           <p className="mt-2 break-words text-sm leading-6 text-[#526344]">{live?.title || "SOOP 방송으로 이동"}</p>
         </a>
+        </div>
         <div className={card}><p className="text-xs font-bold tracking-widest text-[#526344]">DEBUT</p><p className="mt-3 text-2xl font-black tabular-nums text-[#416b36]">{elapsed === null ? "—" : `${elapsed.toLocaleString("ko-KR")}일째`}</p><p className="mt-2 text-sm">2024.12.28 · 첫날 포함</p></div>
         <div className={card}><p className="text-xs font-bold tracking-widest text-[#526344]">BIRTHDAY</p><p className="mt-3 text-2xl font-black tabular-nums text-[#416b36]">{remaining === null ? "—" : remaining === 0 ? "D-DAY" : `D-${remaining}`}</p><p className="mt-2 text-sm">2월 16일 · 생일</p></div>
       </div>

@@ -85,14 +85,14 @@ export default function StatisticsPage() {
             <Metric label="방송 횟수" value={count(s.count)} note="완료 기록 기준" />
             <Metric label="총 방송 시간" value={duration(s.minutes)} note={`시간 확인 ${number(s.known)}회`} />
             <Metric label="방송한 날" value={`${number(s.days)}일`} note="날짜 기준" />
-            <Metric label="평균 방송 시간" value={s.known ? duration(s.minutes/s.known) : "기록 없음"} note="시간 확인된 방송 기준" />
+            <Metric label="일평균 방송 시간" value={s.dailyAverage !== null ? duration(s.dailyAverage) : "기록 없음"} note={`길이 확인된 방송일 ${number(s.averageDays)}일 기준`} />
           </div>
           <div className={styles.panel}><h3>월별 방송 시간</h3><p className={styles.hint}>선택 기간 내 최근 최대 12개월 · 시간 단위 (막대에 마우스를 올리면 상세 시간 표시)</p><Monthly rows={s.months} minutes /></div>
           <div className={styles.two}>
             <div className={styles.panel}><h3>요일별 방송 횟수</h3><Bars rows={s.weekdays}/></div>
             <div className={styles.panel}><h3>방송 시작 시간대</h3><Bars rows={s.times}/><p className={styles.hint}>새벽 00–06시 · 오전 06–12시 · 오후 12–18시 · 저녁 18–24시</p></div>
           </div>
-          <div className={styles.panel}><h3>방송 활동 요약</h3><dl className={styles.details}>{[["방송한 날", `${number(s.days)}일`],["등록된 휴방일", `${number(s.offDays)}일`],["평균 방송 시간", s.known ? duration(s.minutes/s.known) : "기록 없음"],["최장 방송", s.known ? duration(s.longest) : "기록 없음"],["최장 연속 방송일", `${number(s.streak)}일`],["하루 2회 이상 방송", `${number(s.multiDays)}일`],["길이 미등록 방송", `${number(s.count-s.known)}회`]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div>
+          <div className={styles.panel}><h3>방송 활동 요약</h3><dl className={styles.details}>{[["방송한 날", `${number(s.days)}일`],["등록된 휴방일", `${number(s.offDays)}일`],["일평균 방송 시간", s.dailyAverage !== null ? duration(s.dailyAverage) : "기록 없음"],["최장 방송", s.known ? duration(s.longest) : "기록 없음"],["최장 연속 방송일", `${number(s.streak)}일`],["하루 2회 이상 방송", `${number(s.multiDays)}일`],["길이 미등록 방송", `${number(s.count-s.known)}회`]].map(([label,value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl></div>
         </section>
         <section className={styles.section}>
           <SectionTitle english="MUSIC OVERVIEW" title="노래 통계" />
@@ -104,7 +104,7 @@ export default function StatisticsPage() {
           <div className={styles.panel}><h3>최근 가창 기록</h3>{s.recent.length ? <ul className={styles.recent}>{s.recent.map(r => <li key={r.id}><span><strong>{r.title}</strong> · {r.artist || "가수 미등록"}</span><time>{kstDay(new Date(r.sung_at))}</time></li>)}</ul> : <Empty/>}</div>
         </section>
       </>}
-      <p className={styles.footer}>한국 시간 기준 · 기존 스케줄 및 가창 기록에 등록된 데이터만 집계합니다. 방송 길이 또는 과거 기록이 누락될 수 있으며, 기록 없는 날을 휴방으로 계산하지 않습니다. 다시 조회 시 최대 5분 전 캐시가 표시될 수 있습니다.</p>
+      <p className={styles.footer}>한국 시간 기준 · 기존 스케줄 및 가창 기록에 등록된 데이터만 집계합니다. 일평균은 같은 날짜 방송을 합산하며 휴방일과 방송 길이 미등록 날짜를 제외합니다. 방송 길이 또는 과거 기록이 누락될 수 있으며, 기록 없는 날을 휴방으로 계산하지 않습니다. 다시 조회 시 최대 5분 전 캐시가 표시될 수 있습니다.</p>
     </div>
   </main>;
 }
