@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
 
-const URL = "https://api-channel.sooplive.com/v1.1/channel/hiyam2411/home/section/broad";
+const SOOP_API_URL = "https://api-channel.sooplive.com/v1.1/channel/hiyam2411/home/section/broad";
 
 export async function GET(request: Request) {
   const fresh = new URL(request.url).searchParams.get("refresh") === "1";
   try {
-    const response = await fetch(URL, {
+    const response = await fetch(SOOP_API_URL, {
       headers: { Accept: "application/json", ...(fresh ? { "Cache-Control": "no-cache" } : {}) },
       ...(fresh ? { cache: "no-store" as const } : { next: { revalidate: 60 } }),
       signal: AbortSignal.timeout(8000),
